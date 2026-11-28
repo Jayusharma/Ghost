@@ -1,0 +1,21 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: bank-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: leash
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: bank
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - leash_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leash -d leash"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  leash_pgdata:
