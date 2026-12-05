@@ -1,4 +1,4 @@
-from fastapi import APIRouter , HTTPException
+from fastapi import APIRouter , HTTPException , Header
 
 from bank import service 
 from bank import schema
@@ -35,9 +35,26 @@ def create_account(body: schema.AccountIn):
     return account
 
 
-@router.get("customer/{account_id}/balance" , response_model= schema.customer_detail , status_code=201 , tags= ["customer_details"])
-def get_amount(account_id: UUID):
-    result = service.get_amount(account_id)
+@router.get("/customer/{account_id}/balance" , response_model= schema.AccountDetailOut ,  tags= ["customer_details"])
+def get_account_detail(account_id: UUID):
+    result = service.get_account_detail(account_id)
     if result is None:
         raise HTTPException(status_code=404 , detail="account not found ")
     return result
+
+
+@router.post("/transfers" , response_model=schema.TransferOut , status_code=201 , tags=["transfers"])
+def create_transfer(
+    body:schema.TransferIn,
+    idempotency_key: str = Header(min_length=8  , max_length=100)
+):
+    try:
+        return service.create_transfer(
+            idempotency_key, body.from_account_id , body.to_account_id , body.amount
+        )
+    except service.AccountNotFound:
+        raise HTTPException(status_code=404 , detail="account not found")
+    except service.InsufficientFunds:
+        raise HTTPException(status_code=422 , detail="Insufficient balance ")
+    except service.IdempotencyMismatch:
+        raise HTTPException(status_code=409 , detail="idemptoency key didn't match for already settled transfer ")

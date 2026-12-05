@@ -1,0 +1,1 @@
+ALTER TABLE accounts ADD COLUMN allow_overdraft BOOLEAN NOT NULL DEFAULT false;
