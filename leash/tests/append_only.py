@@ -1,0 +1,29 @@
+import psycopg
+import pytest
+
+
+def test_entry_cannot_be_deleted(conn):
+    # Arrange: one saved, balanced transfer
+    conn.execute("INSERT INTO accounts (name) VALUES ('OPERATING'), ('RESERVED')")
+    t = conn.execute(
+        "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"
+    ).fetchone()[0]
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO entries (transfer_id, account_name, amount_paise) VALUES (%s, 'OPERATING', -1200000)",
+            (t,),
+        )
+        conn.execute(
+            "INSERT INTO entries (transfer_id, account_name, amount_paise) VALUES (%s, 'RESERVED', 1200000)",
+            (t,),
+        )
+
+    # Act + Assert: deleting an entry must be refused
+    with pytest.raises(psycopg.errors.RaiseException):
+        conn.execute("DELETE FROM entries WHERE transfer_id = %s", (t,))
+
+    # Assert: both entries are still there
+    count = conn.execute(
+        "SELECT count(*) FROM entries WHERE transfer_id = %s", (t,)
+    ).fetchone()[0]
+    assert count == 2

@@ -1,17 +1,29 @@
 import hashlib
-import os
 import sys
 from pathlib import Path
 
 import psycopg
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
-load_dotenv()
-MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
+ROOT = Path(__file__).resolve().parent.parent
+
+# project -> (its folder, its env variable)
+PROJECTS = {
+    "bank":  ("bank",  "DATABASE_URL"),
+    "leash": ("leash", "LEASH_DATABASE_URL"),
+}
 
 
 def main():
-    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+    if len(sys.argv) != 2 or sys.argv[1] not in PROJECTS:
+        sys.exit(f"usage: migrate.py {{{'|'.join(PROJECTS)}}}")
+
+    folder, var = PROJECTS[sys.argv[1]]
+    migrations = ROOT / folder / "migrations"
+    url = dotenv_values(ROOT / folder / ".env")[var]
+
+    with psycopg.connect(url, autocommit=True) as conn:
+        print(f"target database: {conn.info.dbname}")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS schema_migrations (
                 filename   TEXT PRIMARY KEY,
@@ -23,7 +35,7 @@ def main():
             conn.execute("SELECT filename, checksum FROM schema_migrations").fetchall()
         )
 
-        for path in sorted(MIGRATIONS.glob("*.sql")):
+        for path in sorted(migrations.glob("*.sql")):
             sql = path.read_text(encoding="utf-8")
             digest = hashlib.sha256(sql.encode()).hexdigest()
 
