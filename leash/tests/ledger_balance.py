@@ -3,9 +3,10 @@ import pytest
 
 
 def make_transfer(conn):
-    conn.execute("insert into accounts (name) values ('OPERATING'), ('RESERVED')")
+    conn.execute("INSERT INTO accounts (name, balance_paise) VALUES ('OPERATING', 5000000)")
+    conn.execute("INSERT INTO accounts (name) VALUES ('RESERVED')")
     return conn.execute(
-        "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"  
+        "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"
     ).fetchone()[0]
 
 def add_entry(conn, transfer_id, account, amount):

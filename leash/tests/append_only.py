@@ -3,8 +3,9 @@ import pytest
 
 
 def test_entry_cannot_be_deleted(conn):
-    # Arrange: one saved, balanced transfer
-    conn.execute("INSERT INTO accounts (name) VALUES ('OPERATING'), ('RESERVED')")
+    # Arrange: OPERATING holds 50,000; one saved, balanced transfer
+    conn.execute("INSERT INTO accounts (name, balance_paise) VALUES ('OPERATING', 5000000)")
+    conn.execute("INSERT INTO accounts (name) VALUES ('RESERVED')")
     t = conn.execute(
         "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"
     ).fetchone()[0]
