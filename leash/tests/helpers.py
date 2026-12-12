@@ -1,9 +1,13 @@
 import uuid
 
 
-def make_payment(conn, amount=1200000, funded=5000000):
-    conn.execute("INSERT INTO accounts (name, balance_paise) VALUES ('OPERATING', %s)", (funded,))
-    conn.execute("INSERT INTO accounts (name) VALUES ('RESERVED')")
+def make_accounts(conn):
+    conn.execute("INSERT INTO accounts (name, allow_negative) VALUES ('EXTERNAL', true)")
+    conn.execute("INSERT INTO accounts (name) VALUES ('OPERATING'), ('RESERVED'), ('PAID_OUT')")
+
+
+def make_payment(conn, amount=1200000):
+    make_accounts(conn)
 
     user_id = conn.execute(
         "INSERT INTO users (name, username, public_key) VALUES ('Jayu', 'jayu', '\\x00') RETURNING id"
