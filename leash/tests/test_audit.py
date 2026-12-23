@@ -2,15 +2,20 @@ import hashlib
 import json
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.audit.service import (
     _node_hash,
     append_audit,
     checkpoint,
+    inclusion_proof,
+    read_checkpoints,
     root,
     save_checkpoint,
     tree_size,
     verify_checkpoint,
+    verify_entry,
+    verify_inclusion,
 )
 
 
@@ -67,12 +72,13 @@ def test_root_matches_hand_built_tree(conn, n):
     fill(conn, n)
     l = leaves(conn)
 
+    # lambdas, so only the tree for this n is built
     expected = {
-        1: l[0],
-        2: node(l[0], l[1]),
-        3: node(node(l[0], l[1]), l[2]),
-        5: node(node(node(l[0], l[1]), node(l[2], l[3])), l[4]),
-    }[n]
+        1: lambda: l[0],
+        2: lambda: node(l[0], l[1]),
+        3: lambda: node(node(l[0], l[1]), l[2]),
+        5: lambda: node(node(node(l[0], l[1]), node(l[2], l[3])), l[4]),
+    }[n]()
 
     assert root(conn) == expected
 
@@ -129,16 +135,105 @@ def test_deleted_tail_is_detected(conn):
         verify_checkpoint(conn, size, root_hash)
 
 
-# --- checkpoints leave the database -------------------------------------
+# --- one entry can be proved on its own ----------------------------------
 
-def test_save_checkpoint_appends_a_line(conn, tmp_path):
+def test_every_entry_has_a_valid_proof_at_every_size(conn):
+    fill(conn, 17)
+    l = leaves(conn)
+
+    for size in range(1, 18):
+        for index in range(size):
+            proof = inclusion_proof(conn, index, size)
+            assert verify_inclusion(l[index], index, size, proof, root(conn, size))
+            assert len(proof) <= (size - 1).bit_length()
+
+
+def test_proof_rejects_wrong_leaf_position_and_length(conn):
+    fill(conn, 9)
+    l, top = leaves(conn), root(conn)
+    proof = inclusion_proof(conn, 4, 9)
+
+    assert not verify_inclusion(l[5], 4, 9, proof, top)
+    assert not verify_inclusion(l[4], 5, 9, proof, top)
+    assert not verify_inclusion(l[4], 4, 9, proof[:-1], top)
+
+
+def test_verify_entry_catches_only_the_changed_row(conn):
+    fill(conn, 9)
+    size, top = checkpoint(conn)
+    disable_append_only(conn, "audit_log")
+    conn.execute("UPDATE audit_log SET reason = 'edited' WHERE leaf_index = 4")
+
+    verify_entry(conn, 5, size, top)
+    with pytest.raises(ValueError):
+        verify_entry(conn, 4, size, top)
+
+
+def test_full_check_reports_a_damaged_stored_node(conn):
+    fill(conn, 16)
+    size, top = checkpoint(conn)
+    disable_append_only(conn, "audit_nodes")
+    conn.execute("UPDATE audit_nodes SET hash = sha256('x') WHERE level = 3 AND idx = 1")
+
+    with pytest.raises(ValueError):
+        verify_checkpoint(conn, size, top)
+
+
+def test_id_spelling_does_not_look_like_tampering(conn):
+    append_audit(conn, "ALLOW", "ok", agent_id="ABCDEF00-0000-4000-8000-000000000001")
+    size, top = checkpoint(conn)
+
+    verify_checkpoint(conn, size, top)
+
+
+def test_fractional_amount_is_refused(conn):
+    with pytest.raises(TypeError):
+        append_audit(conn, "ALLOW", "ok", amount_paise=600000.0)
+    assert tree_size(conn) == 0
+
+
+# --- signed checkpoints leave the database -------------------------------
+
+@pytest.fixture
+def key():
+    return Ed25519PrivateKey.generate()
+
+
+def test_save_checkpoint_appends_signed_lines(conn, tmp_path, key):
+    path = tmp_path / "checkpoints.jsonl"
+    for n in (3, 1, 0, 13):
+        fill(conn, n)
+        save_checkpoint(conn, path, key)
+
+    notes = read_checkpoints(path, key.public_key())
+    assert notes == [(s, root(conn, s)) for s in (3, 4, 4, 17)]
+
+
+def test_forged_checkpoint_is_rejected(conn, tmp_path, key):
     fill(conn, 3)
     path = tmp_path / "checkpoints.jsonl"
+    save_checkpoint(conn, path, key)
 
-    save_checkpoint(conn, path)
-    fill(conn, 1)
-    save_checkpoint(conn, path)
+    path.write_text(path.read_text().replace('"size":3', '"size":2'))
 
-    lines = [json.loads(x) for x in path.read_text().splitlines()]
-    assert [x["size"] for x in lines] == [3, 4]
-    assert lines[0]["root"] == root(conn, 3).hex()
+    with pytest.raises(ValueError):
+        read_checkpoints(path, key.public_key())
+
+
+@pytest.mark.parametrize("damage", [
+    "UPDATE audit_nodes SET hash = sha256('x') WHERE level = 3 AND idx = 0",
+    "UPDATE audit_log SET reason = 'edited' WHERE leaf_index = 10",
+    "UPDATE audit_nodes SET hash = sha256('x') WHERE level = 3 AND idx = 1",
+])
+def test_no_new_checkpoint_over_a_damaged_log(conn, tmp_path, key, damage):
+    path = tmp_path / "checkpoints.jsonl"
+    fill(conn, 9)
+    save_checkpoint(conn, path, key)
+    fill(conn, 7)
+    disable_append_only(conn, "audit_log")
+    disable_append_only(conn, "audit_nodes")
+    conn.execute(damage)
+
+    with pytest.raises(ValueError):
+        save_checkpoint(conn, path, key)
+    assert len(path.read_text().splitlines()) == 1

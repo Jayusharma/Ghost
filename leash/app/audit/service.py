@@ -1,55 +1,81 @@
 import hashlib
 import json
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 LOCK_KEY = 7001
+CHECKPOINT_TAG = b"leash.checkpoint.v1\n"  # stops this signature being reused for anything else
+LEAF_COLUMNS = "created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise"
 
 
+# SHA-256 of some bytes.
 def _hash(data):
     return hashlib.sha256(data).digest()
 
 
 EMPTY_ROOT = _hash(b"")
 
-LEAF_COLUMNS = "created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise"
+
+# One fixed byte form for a dict, so the same data always hashes the same.
+def _canonical(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
 
 
-def _text(value):
-    return None if value is None else str(value)
+# One spelling for an ID, however the caller wrote it.
+def _uuid(value):
+    return None if value is None else str(UUID(str(value)))
 
 
+# Fingerprint of one audit row, covering every field (0x00 marks a leaf).
 def _leaf_hash(created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise):
-    data = json.dumps(
-        {
-            "created_at": created_at.astimezone(timezone.utc).isoformat(),
-            "decision": decision,
-            "reason": reason,
-            "agent_id": _text(agent_id),
-            "user_label": user_label,
-            "mandate_id": _text(mandate_id),
-            "vendor_id": _text(vendor_id),
-            "amount_paise": amount_paise,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return _hash(b"\x00" + data.encode())
+    if amount_paise is not None and type(amount_paise) is not int:
+        raise TypeError("amount_paise must be a whole number of paise")
+    return _hash(b"\x00" + _canonical({
+        "v": 1,
+        "created_at": created_at.astimezone(timezone.utc).isoformat(),
+        "decision": decision,
+        "reason": reason,
+        "agent_id": _uuid(agent_id),
+        "user_label": user_label,
+        "mandate_id": _uuid(mandate_id),
+        "vendor_id": _uuid(vendor_id),
+        "amount_paise": amount_paise,
+    }))
 
 
+# Fingerprint of two children (0x01 marks an inner node).
 def _node_hash(left, right):
-    return _hash(b"\    " + left + right)
+    return _hash(b"\x01" + left + right)
 
 
+# Size of the left half: the largest power of two below n.
+def _split(n):
+    k = 1
+    while k * 2 < n:
+        k *= 2
+    return k
+
+
+# Root of a list of leaves, built from scratch.
+def mth(leaves):
+    n = len(leaves)
+    if n == 0:
+        return EMPTY_ROOT
+    if n == 1:
+        return leaves[0]
+    k = _split(n)
+    return _node_hash(mth(leaves[:k]), mth(leaves[k:]))
+
+
+# Number of entries in the log.
 def tree_size(conn):
     return conn.execute("SELECT COALESCE(max(leaf_index) + 1, 0) FROM audit_log").fetchone()[0]
 
 
-
-
+# Reads one stored hash: level 0 is a leaf, higher levels are inner nodes.
 def _node(conn, level, idx):
     if level == 0:
         row = conn.execute("SELECT entry_hash FROM audit_log WHERE leaf_index = %s", (idx,)).fetchone()
@@ -60,6 +86,7 @@ def _node(conn, level, idx):
     return bytes(row[0])
 
 
+# Saves every inner node that the new leaf completes.
 def _add_nodes(conn, index, leaf):
     current, level, pos = leaf, 0, index
     while pos & 1:
@@ -68,60 +95,162 @@ def _add_nodes(conn, index, leaf):
         pos >>= 1
         conn.execute("INSERT INTO audit_nodes (level, idx, hash) VALUES (%s, %s, %s)", (level, pos, current))
 
+
+# Writes one decision, its leaf and its nodes in a single transaction.
 def append_audit(conn, decision, reason, agent_id=None, user_label=None, mandate_id=None, vendor_id=None, amount_paise=None):
     with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))  # one writer at a time
         created_at = conn.execute("SELECT clock_timestamp()").fetchone()[0]
         leaf = _leaf_hash(created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise)
         index = tree_size(conn)
-        return conn.execute(
+        audit_id = conn.execute(
             "INSERT INTO audit_log (leaf_index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, entry_hash) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, leaf),
-            _add_nodes(conn , index , leaf)
         ).fetchone()[0]
+        _add_nodes(conn, index, leaf)
+        return audit_id
 
 
-def _split(n):
-    k = 1
-    while k * 2 < n:
-        k *= 2
-    return k
-
-
+# Root of n entries from position start, using stored hashes.
 def _subtree(conn, start, n):
     if n == 0:
         return EMPTY_ROOT
-    if n & (n - 1) == 0:
+    if n & (n - 1) == 0:  # a full block is already stored
         return _node(conn, n.bit_length() - 1, start // n)
     k = _split(n)
     return _node_hash(_subtree(conn, start, k), _subtree(conn, start + k, n - k))
 
 
+# Root of the first `size` entries, using stored hashes.
 def root(conn, size=None):
     size = tree_size(conn) if size is None else size
     return _subtree(conn, 0, size)
 
+
+# Current size and root.
 def checkpoint(conn):
     size = tree_size(conn)
     return size, _subtree(conn, 0, size)
 
 
-def verify_checkpoint(conn, size, root_hash):
-    actual = tree_size(conn)
-    if actual < size:
-        raise ValueError(f"audit log has {actual} entries, checkpoint says {size}")
-    if _subtree(conn, 0, size) != root_hash:
-        raise ValueError("audit log does not match the checkpoint")
+# Recomputes leaves from the rows and fails if a row is missing or changed.
+def _row_leaves(conn, start, end):
+    rows = conn.execute(
+        f"SELECT leaf_index, entry_hash, {LEAF_COLUMNS} FROM audit_log "
+        "WHERE leaf_index >= %s AND leaf_index < %s ORDER BY leaf_index",
+        (start, end),
+    ).fetchall()
+    if len(rows) != end - start:
+        raise ValueError(f"audit rows are missing between {start} and {end}")
+    leaves = []
+    for index, stored, *fields in rows:
+        leaf = _leaf_hash(*fields)
+        if leaf != bytes(stored):
+            raise ValueError(f"audit row {index} was changed")
+        leaves.append(leaf)
+    return leaves
 
-def save_checkpoint(conn, path):
-    size, root_hash = checkpoint(conn)
-    line = json.dumps(
-        {"size": size, "root": root_hash.hex(), "saved_at": datetime.now(timezone.utc).isoformat()},
-        sort_keys=True, separators=(",", ":"),
+
+# Root built on old stored blocks plus new leaves, checking every newly stored node.
+def _checked_root(conn, start, n, old_size, new_leaves):
+    if n == 0:
+        return EMPTY_ROOT
+    if start + n <= old_size:
+        return _subtree(conn, start, n)
+    if n == 1:
+        return new_leaves[start - old_size]
+    k = _split(n)
+    value = _node_hash(
+        _checked_root(conn, start, k, old_size, new_leaves),
+        _checked_root(conn, start + k, n - k, old_size, new_leaves),
     )
+    if n & (n - 1) == 0 and value != _subtree(conn, start, n):  # only full blocks are stored
+        raise ValueError(f"stored node over rows {start} to {start + n - 1} is wrong")
+    return value
+
+
+# Full check: rebuilds the root from the rows and compares it with a checkpoint.
+def verify_checkpoint(conn, size, root_hash):
+    leaves = _row_leaves(conn, 0, size)
+    if mth(leaves) != root_hash:
+        raise ValueError("audit log does not match the checkpoint")
+    _checked_root(conn, 0, size, 0, leaves)  # also catches damaged stored nodes
+
+
+# Where each partner of a leaf sits, listed from the bottom up.
+def _path(index, size):
+    if not 0 <= index < size:
+        raise ValueError(f"entry {index} is not in a log of size {size}")
+    steps, start, n = [], 0, size
+    while n > 1:
+        k = _split(n)
+        if index < start + k:
+            steps.append((start + k, n - k, False))  # partner is on the right
+            n = k
+        else:
+            steps.append((start, k, True))  # partner is on the left
+            start, n = start + k, n - k
+    return steps[::-1]
+
+
+# Collects the partner hashes that link one entry to the root.
+def inclusion_proof(conn, index, size):
+    return [_subtree(conn, start, n) for start, n, _ in _path(index, size)]
+
+
+# Climbs from a leaf to the root with the partners; needs no database.
+def verify_inclusion(leaf, index, size, proof, root_hash):
+    steps = _path(index, size)
+    if len(proof) != len(steps):
+        return False
+    current = leaf
+    for partner, (_, _, on_left) in zip(proof, steps):
+        current = _node_hash(partner, current) if on_left else _node_hash(current, partner)
+    return current == root_hash
+
+
+# Checks one row against a checkpoint without reading the other rows.
+def verify_entry(conn, index, size, root_hash):
+    proof = inclusion_proof(conn, index, size)
+    leaf = _row_leaves(conn, index, index + 1)[0]
+    if not verify_inclusion(leaf, index, size, proof, root_hash):
+        raise ValueError(f"audit row {index} does not match the checkpoint")
+
+
+# Reads saved checkpoints and rejects any line with a bad signature.
+def read_checkpoints(path, public_key):
+    path = Path(path)
+    if not path.exists():
+        return []
+    notes = []
+    for line in path.read_text().splitlines():
+        try:
+            note = json.loads(line)
+            signature = bytes.fromhex(note.pop("signature"))
+            public_key.verify(signature, CHECKPOINT_TAG + _canonical(note))
+            notes.append((note["size"], bytes.fromhex(note["root"])))
+        except (InvalidSignature, KeyError) as error:
+            raise ValueError("checkpoint file has a forged or broken line") from error
+    return notes
+
+
+# Checks the log against the last checkpoint, then signs and saves a new one.
+def save_checkpoint(conn, path, private_key):
+    notes = read_checkpoints(path, private_key.public_key())
+    old_size, old_root = notes[-1] if notes else (0, EMPTY_ROOT)
+    size = tree_size(conn)
+    if size < old_size:
+        raise ValueError(f"audit log has {size} entries, last checkpoint says {old_size}")
+    if _subtree(conn, 0, old_size) != old_root:
+        raise ValueError("stored hashes no longer match the last checkpoint")
+
+    root_hash = _checked_root(conn, 0, size, old_size, _row_leaves(conn, old_size, size))
+
+    note = {"size": size, "root": root_hash.hex(), "saved_at": datetime.now(timezone.utc).isoformat()}
+    note["signature"] = private_key.sign(CHECKPOINT_TAG + _canonical(note)).hex()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
-        f.write(line + "\n")
-    return size, root_hash  
+        f.write(_canonical(note).decode() + "\n")
+    return size, root_hash
