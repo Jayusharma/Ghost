@@ -6,7 +6,7 @@ Result: **17 failing tests (16 findings, one has two cases) and 3 controls that 
 Run one finding (from the repo root): `.venv\Scripts\python.exe -m pytest tests/breaker -k c1`
 Run all: `.venv\Scripts\python.exe -m pytest tests/breaker -v`
 A breaker test states what a safe system should do. **FAILED = reproduced.**
-Tests use their own database, `leash_breaker_test`.
+Tests use `leash_test` and wipe it, so don't run them alongside the main tests.
 
 Attackers: **L1** app bug or hijacked agent, **L2** database admin, **L3** owns the machine.
 Note: today the app's database role is a superuser, so **L1 = L2** (finding m8).

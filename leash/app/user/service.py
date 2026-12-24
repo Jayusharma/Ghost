@@ -1,10 +1,11 @@
 from app.utils.crypto import new_key_pair
 
 
+# Creates an admin; the public key goes in keys.json (the caller's job), not the database.
 def create_admin(conn , name , username):
-    private_bytes , public_bytes = new_key_pair()
+    private_bytes , _ = new_key_pair()
     user_id = conn.execute(
-        "INSERT INTO users(name , username , public_key , role ) VALUES (%s , %s , %s , 'ADMIN') RETURNING id",
-        (name , username , public_bytes),
+        "INSERT INTO users(name , username , role ) VALUES (%s , %s , 'ADMIN') RETURNING id",
+        (name , username),
     ).fetchone()[0]
     return user_id , private_bytes

@@ -6,7 +6,7 @@ import pytest
 
 def make_payment(conn):
     user_id = conn.execute(
-        "INSERT INTO users (name, username, public_key) VALUES ('Jayu', 'jayu', '\\x00') RETURNING id"
+        "INSERT INTO users (name, username) VALUES ('Jayu', 'jayu') RETURNING id"
     ).fetchone()[0]
     agent_id = conn.execute(
         "INSERT INTO agents (name, role, token_hash) VALUES ('payer', 'PAYER', '\\x01') RETURNING id"

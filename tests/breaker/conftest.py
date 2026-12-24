@@ -1,7 +1,7 @@
-"""Throwaway database for Breaker tests. Only ever wipes a database ending in _breaker_test."""
+"""Breaker tests share the throwaway test database. Only ever wipes a database ending in _test."""
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -12,22 +12,14 @@ REPO = Path(__file__).resolve().parents[2]
 LEASH = REPO / "leash"
 sys.path[:0] = [str(LEASH), str(LEASH / "tests")]  # `app.*` and `helpers`
 
-NAME = "leash_breaker_test"
-_base = urlsplit(dotenv_values(LEASH / ".env")["LEASH_TEST_DB"])
-assert _base.hostname in ("127.0.0.1", "localhost"), "breaker tests run on the local server only"
-URL = urlunsplit(_base._replace(path="/" + NAME))
-
-
-@pytest.fixture(scope="session")
-def database():
-    assert NAME.endswith("_breaker_test")
-    with psycopg.connect(urlunsplit(_base), autocommit=True, connect_timeout=5) as c:
-        if not c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (NAME,)).fetchone():
-            c.execute(f"CREATE DATABASE {NAME}")
+URL = dotenv_values(LEASH / ".env")["LEASH_TEST_DB"]
+NAME = urlsplit(URL).path.lstrip("/")
+assert urlsplit(URL).hostname in ("127.0.0.1", "localhost"), "breaker tests run on the local server only"
+assert NAME.endswith("_test"), "refusing to wipe a non-test database"
 
 
 @pytest.fixture
-def connect(database):
+def connect():
     """Opens extra connections and closes them all afterwards."""
     opened = []
 
