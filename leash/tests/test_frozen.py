@@ -7,20 +7,20 @@ import pytest
 def make_world(conn):
     user_id = conn.execute(
         "INSERT INTO users (name, username) VALUES ('Jayu', 'jayu') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     agent_id = conn.execute(
         "INSERT INTO agents (name, role, token_hash) VALUES ('payer', 'PAYER', '\\x01') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     vendor_id = conn.execute(
         "INSERT INTO vendors (name, bank_account, bank_ifsc, created_by) "
         "VALUES ('Ravi', '123456', 'TEST0001', %s) RETURNING id",
         (user_id,),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     mandate_id = conn.execute(
         "INSERT INTO mandates (mandate_group_id, version, agent_id, body, signature, key_version, created_by) "
         "VALUES (%s, 1, %s, '{\"limit\": 5000000}', '\\x02', 1, %s) RETURNING id",
         (uuid.uuid4(), agent_id, user_id),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     conn.execute(
         "INSERT INTO payments (agent_id, vendor_id, mandate_id, amount_paise, invoice_number, idempotency_key) "
         "VALUES (%s, %s, %s, 1200000, 'inv-1', 'm1:inv-1')",
@@ -30,7 +30,7 @@ def make_world(conn):
 
 
 def get_mandate(conn, mandate_id, column):
-    return conn.execute(f"SELECT {column} FROM mandates WHERE id = %s", (mandate_id,)).fetchone()[0]
+    return conn.execute(f"SELECT {column} FROM mandates WHERE id = %s", (mandate_id,)).fetchone()[column]
 
 
 def test_mandate_body_cannot_change(conn):
@@ -67,7 +67,7 @@ def test_rows_cannot_be_deleted(conn, table):
     with pytest.raises(psycopg.errors.RaiseException):
         conn.execute(f"DELETE FROM {table}")
 
-    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 1
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()["count"] == 1
 
 
 @pytest.mark.parametrize("table", ["users", "agents", "vendors", "mandates", "payments"])
@@ -77,4 +77,4 @@ def test_tables_cannot_be_truncated(conn, table):
     with pytest.raises(psycopg.errors.RaiseException):
         conn.execute(f"TRUNCATE {table} CASCADE")
 
-    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 1
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()["count"] == 1

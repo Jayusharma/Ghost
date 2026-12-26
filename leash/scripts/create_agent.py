@@ -8,6 +8,7 @@ LEASH = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LEASH))
 
 from app.agents.service import create_agent
+from db import CONNECTION_KWARGS
 
 
 def main():
@@ -16,7 +17,7 @@ def main():
     name, role = sys.argv[1], sys.argv[2]
 
     url = dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"]
-    with psycopg.connect(url, autocommit=True) as conn:
+    with psycopg.connect(url, **CONNECTION_KWARGS) as conn:
         agent_id, token = create_agent(conn, name, role)
 
     print(f"agent created: {agent_id}")

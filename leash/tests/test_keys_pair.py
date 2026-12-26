@@ -14,8 +14,8 @@ def test_key_pair_matches():
 def test_create_admin_stores_no_key_in_the_database(conn):
     user_id, private_bytes = create_admin(conn, "Jayu", "jayu")
 
-    role = conn.execute("SELECT role FROM users WHERE id = %s", (user_id,)).fetchone()[0]
+    role = conn.execute("SELECT role FROM users WHERE id = %s", (user_id,)).fetchone()["role"]
     columns = conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'users'").fetchall()
     assert role == "ADMIN"
-    assert ("public_key",) not in columns
+    assert "public_key" not in [c["column_name"] for c in columns]
     assert len(private_bytes) == 32

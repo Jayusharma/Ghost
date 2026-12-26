@@ -90,7 +90,7 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
         user = conn.execute("SELECT role, active FROM users WHERE id = %s", (created_by,)).fetchone()
         if user is None:
             raise ValueError("signer not found")
-        _require_admin(*user)
+        _require_admin(user["role"], user["active"])
 
         version = 1
         if mandate_group_id is not None:
@@ -102,12 +102,11 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
             ).fetchone()
             if latest is None:
                 raise ValueError("mandate group not found")
-            old_version, old_agent, old_status = latest
-            if str(old_agent) != agent_id:
+            if str(latest["agent_id"]) != agent_id:
                 raise ValueError("a new version cannot move the mandate to another agent")
-            if old_status == "REVOKED":
+            if latest["status"] == "REVOKED":
                 raise ValueError("a REVOKED mandate cannot be replaced")
-            version = old_version + 1
+            version = latest["version"] + 1
 
         body = json.dumps(
             {
@@ -136,24 +135,24 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
             "INSERT INTO mandates (mandate_group_id, version, agent_id, body, signature, key_version, created_by) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (group_id, version, agent_id, body, signature, key_version, created_by),
-        ).fetchone()[0]
+        ).fetchone()["id"]
 
 
 # Returns the signed rules only if the mandate is genuine, current and in date.
 def verify_mandate(conn, mandate_id, trusted_keys):
     row = conn.execute(
         "SELECT m.mandate_group_id, m.version, m.agent_id, m.created_by, m.key_version, m.body, m.signature, "
-        "m.status, u.role, u.active, clock_timestamp() "  # database time, not this server's
+        "m.status, u.role, u.active, clock_timestamp() AS now "  # database time, not this server's
         "FROM mandates m JOIN users u ON u.id = m.created_by WHERE m.id = %s",
         (mandate_id,),
     ).fetchone()
     if row is None:
         raise ValueError("mandate not found")
-    group_id, version, agent_id, created_by, key_version, body, signature, status, role, active, now = row
+    body, created_by, key_version = row["body"], row["created_by"], row["key_version"]
 
     # signature first: nothing in the body is believed before this passes
     try:
-        _trusted_key(trusted_keys, created_by, key_version).verify(bytes(signature), SIGNATURE_TAG + body.encode())
+        _trusted_key(trusted_keys, created_by, key_version).verify(bytes(row["signature"]), SIGNATURE_TAG + body.encode())
     except InvalidSignature:
         raise ValueError("mandate signature is invalid")
 
@@ -161,9 +160,9 @@ def verify_mandate(conn, mandate_id, trusted_keys):
     expected = {
         "schema": SCHEMA,
         "env": _env(),
-        "mandate_group_id": str(group_id),
-        "version": version,
-        "agent_id": str(agent_id),
+        "mandate_group_id": str(row["mandate_group_id"]),
+        "version": row["version"],
+        "agent_id": str(row["agent_id"]),
         "created_by": str(created_by),
         "key_version": key_version,
     }
@@ -171,14 +170,14 @@ def verify_mandate(conn, mandate_id, trusted_keys):
         if signed.get(field) != value:
             raise ValueError(f"mandate {field} does not match its signed body")
 
-    _require_admin(role, active)
-    if status != "ACTIVE":
-        raise ValueError(f"mandate is {status}")
+    _require_admin(row["role"], row["active"])
+    if row["status"] != "ACTIVE":
+        raise ValueError(f"mandate is {row['status']}")
 
     terms = validate_terms({k: v for k, v in signed.items() if k not in expected})
-    if now < _time(terms, "not_before"):
+    if row["now"] < _time(terms, "not_before"):
         raise ValueError("mandate is not valid yet")
-    if now >= _time(terms, "expires_at"):
+    if row["now"] >= _time(terms, "expires_at"):
         raise ValueError("mandate expired")
     return signed
 

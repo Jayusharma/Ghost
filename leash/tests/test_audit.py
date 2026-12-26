@@ -30,7 +30,7 @@ def node(left, right):
 
 def leaves(conn):
     rows = conn.execute("SELECT entry_hash FROM audit_log ORDER BY leaf_index").fetchall()
-    return [bytes(r[0]) for r in rows]
+    return [bytes(r["entry_hash"]) for r in rows]
 
 
 def fill(conn, n):
@@ -49,7 +49,7 @@ def test_append_writes_one_row_with_leaf_index_zero(conn):
     append_audit(conn, "ALLOW", "first")
 
     assert tree_size(conn) == 1
-    idx = conn.execute("SELECT leaf_index FROM audit_log").fetchone()[0]
+    idx = conn.execute("SELECT leaf_index FROM audit_log").fetchone()["leaf_index"]
     assert idx == 0
 
 
@@ -57,7 +57,7 @@ def test_leaf_indexes_are_dense(conn):
     fill(conn, 7)
 
     rows = conn.execute("SELECT leaf_index FROM audit_log ORDER BY leaf_index").fetchall()
-    assert [r[0] for r in rows] == list(range(7))
+    assert [r["leaf_index"] for r in rows] == list(range(7))
 
 
 # --- the tree follows RFC 6962 ------------------------------------------

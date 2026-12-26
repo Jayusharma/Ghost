@@ -25,7 +25,7 @@ def forge(conn, real_body, user_id, attacker):
         "INSERT INTO mandates (mandate_group_id, version, agent_id, body, signature, key_version, created_by) "
         "VALUES (%s, 1, %s, %s, %s, 1, %s) RETURNING id",
         (body["mandate_group_id"], body["agent_id"], text, attacker.sign(SIGNATURE_TAG + text.encode()), user_id),
-    ).fetchone()[0]
+    ).fetchone()["id"]
 
 
 def main():
@@ -33,7 +33,7 @@ def main():
     priya, priya_key, trusted, _ = demo_signer(conn, "victim")
     agent = conn.execute(
         "INSERT INTO agents (name, role, token_hash) VALUES ('ap-bot', 'PAYER', '\\x01') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     genuine = create_mandate(conn, agent, priya, priya_key, {
         "allowed_vendor_ids": [str(uuid.uuid4())],
         "per_payment_limit_paise": 1_000_000,
@@ -43,7 +43,7 @@ def main():
         "not_before": "2026-01-01T00:00:00+00:00",
         "expires_at": "2027-01-01T00:00:00+00:00",
     }, trusted)
-    real_body = conn.execute("SELECT body FROM mandates WHERE id = %s", (genuine,)).fetchone()[0]
+    real_body = conn.execute("SELECT body FROM mandates WHERE id = %s", (genuine,)).fetchone()["body"]
 
     print("\n1. Priya's genuine mandate (Rs 10,000 per payment)")
     check(conn, "our check", genuine, trusted)
@@ -58,7 +58,7 @@ def main():
     print("\n3. Attacker adds their OWN admin instead")
     mallory = conn.execute(
         "INSERT INTO users (name, username, role) VALUES ('Mallory', 'mallory', 'ADMIN') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     forged = forge(conn, real_body, mallory, attacker)
     check(conn, "our check (key from the trusted file)", forged, trusted)
 

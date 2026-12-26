@@ -13,7 +13,7 @@ def topup(conn, amount_paise):
     with conn.transaction():
         transfer_id = conn.execute(
             "INSERT INTO transfers (kind) VALUES ('TOPUP') RETURNING id"
-        ).fetchone()[0]
+        ).fetchone()["id"]
 
         # print("classic exmaple", transfer_id.fetchone())
 
@@ -25,19 +25,19 @@ def topup(conn, amount_paise):
  
 
 def _lock_payment(conn, payment_id, allowed):
-    amount, state = conn.execute(
+    payment = conn.execute(
         "SELECT amount_paise, state FROM payments WHERE id = %s FOR UPDATE",
         (payment_id,),
     ).fetchone()
-    if state not in allowed:
-        raise ValueError(f"payment {payment_id} is {state}, expected one of {allowed}")
-    return amount
+    if payment["state"] not in allowed:
+        raise ValueError(f"payment {payment_id} is {payment['state']}, expected one of {allowed}")
+    return payment["amount_paise"]
 
 def _move(conn, payment_id, kind, from_account, to_account, amount):
     transfer_id = conn.execute(
         "INSERT INTO transfers (payment_id, kind) VALUES (%s, %s) RETURNING id",
         (payment_id, kind),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     conn.execute(
         "INSERT INTO entries (transfer_id, account_name, amount_paise) "
         "VALUES (%s, %s, %s), (%s, %s, %s)",

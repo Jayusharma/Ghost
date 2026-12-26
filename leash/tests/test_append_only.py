@@ -8,7 +8,7 @@ def test_entry_cannot_be_deleted(conn):
     conn.execute("INSERT INTO accounts (name) VALUES ('RESERVED')")
     t = conn.execute(
         "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     with conn.transaction():
         conn.execute(
             "INSERT INTO entries (transfer_id, account_name, amount_paise) VALUES (%s, 'OPERATING', -1200000)",
@@ -26,5 +26,5 @@ def test_entry_cannot_be_deleted(conn):
     # Assert: both entries are still there
     count = conn.execute(
         "SELECT count(*) FROM entries WHERE transfer_id = %s", (t,)
-    ).fetchone()[0]
+    ).fetchone()["count"]
     assert count == 2

@@ -12,4 +12,4 @@ def request_payment(conn, agent_id, vendor_id, mandate_id, amount_paise, invoice
             row = conn.execute(
                 "SELECT id FROM payments WHERE idempotency_key = %s", (idempotency_key,)
             ).fetchone()
-        return row[0]
+        return row["id"]

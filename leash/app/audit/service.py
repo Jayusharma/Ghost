@@ -72,18 +72,18 @@ def mth(leaves):
 
 # Number of entries in the log.
 def tree_size(conn):
-    return conn.execute("SELECT COALESCE(max(leaf_index) + 1, 0) FROM audit_log").fetchone()[0]
+    return conn.execute("SELECT COALESCE(max(leaf_index) + 1, 0) AS size FROM audit_log").fetchone()["size"]
 
 
 # Reads one stored hash: level 0 is a leaf, higher levels are inner nodes.
 def _node(conn, level, idx):
     if level == 0:
-        row = conn.execute("SELECT entry_hash FROM audit_log WHERE leaf_index = %s", (idx,)).fetchone()
+        row = conn.execute("SELECT entry_hash AS hash FROM audit_log WHERE leaf_index = %s", (idx,)).fetchone()
     else:
         row = conn.execute("SELECT hash FROM audit_nodes WHERE level = %s AND idx = %s", (level, idx)).fetchone()
     if row is None:
         raise ValueError(f"audit node ({level}, {idx}) is missing")
-    return bytes(row[0])
+    return bytes(row["hash"])
 
 
 # Saves every inner node that the new leaf completes.
@@ -100,14 +100,14 @@ def _add_nodes(conn, index, leaf):
 def append_audit(conn, decision, reason, agent_id=None, user_label=None, mandate_id=None, vendor_id=None, amount_paise=None):
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))  # one writer at a time
-        created_at = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+        created_at = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
         leaf = _leaf_hash(created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise)
         index = tree_size(conn)
         audit_id = conn.execute(
             "INSERT INTO audit_log (leaf_index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, entry_hash) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, leaf),
-        ).fetchone()[0]
+        ).fetchone()["id"]
         _add_nodes(conn, index, leaf)
         return audit_id
 
@@ -144,8 +144,9 @@ def _row_leaves(conn, start, end):
     if len(rows) != end - start:
         raise ValueError(f"audit rows are missing between {start} and {end}")
     leaves = []
-    for index, stored, *fields in rows:
-        leaf = _leaf_hash(*fields)
+    for row in rows:
+        index, stored = row.pop("leaf_index"), row.pop("entry_hash")
+        leaf = _leaf_hash(**row)  # the remaining columns are its arguments, by name
         if leaf != bytes(stored):
             raise ValueError(f"audit row {index} was changed")
         leaves.append(leaf)

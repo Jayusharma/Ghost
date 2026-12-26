@@ -220,7 +220,7 @@ def test_holds_tree_matches_from_scratch_at_every_size(conn):
     for n in range(1, 66):
         append_audit(conn, "ALLOW", f"row {n}")
         leaves.append(bytes(conn.execute(
-            "SELECT entry_hash FROM audit_log WHERE leaf_index = %s", (n - 1,)).fetchone()[0]))
+            "SELECT entry_hash FROM audit_log WHERE leaf_index = %s", (n - 1,)).fetchone()["entry_hash"]))
         assert root(conn) == mth(leaves), n
 
 

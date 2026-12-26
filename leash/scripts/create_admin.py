@@ -10,6 +10,7 @@ sys.path.insert(0, str(LEASH))
 from app.mandates.keys import add_trusted_key, load_trusted_keys
 from app.user.service import create_admin
 from app.utils.crypto import load_private_key
+from db import CONNECTION_KWARGS
 
 TRUSTED_KEYS = LEASH / "keys.json"
 
@@ -27,7 +28,7 @@ def main():
     load_trusted_keys(TRUSTED_KEYS)  # fail before creating anything if the list is broken
 
     url = dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"]
-    with psycopg.connect(url, autocommit=True) as conn:
+    with psycopg.connect(url, **CONNECTION_KWARGS) as conn:
         with conn.transaction():
             user_id, private_bytes = create_admin(conn, name, username)
             with key_file.open("x") as f:

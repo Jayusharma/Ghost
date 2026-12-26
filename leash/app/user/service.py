@@ -7,5 +7,5 @@ def create_admin(conn , name , username):
     user_id = conn.execute(
         "INSERT INTO users(name , username , role ) VALUES (%s , %s , 'ADMIN') RETURNING id",
         (name , username),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     return user_id , private_bytes

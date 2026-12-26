@@ -7,7 +7,7 @@ def make_transfer(conn):
     conn.execute("INSERT INTO accounts (name) VALUES ('RESERVED')")
     return conn.execute(
         "INSERT INTO transfers (kind) VALUES ('RESERVE') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
 
 def add_entry(conn, transfer_id, account, amount):
     conn.execute(

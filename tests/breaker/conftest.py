@@ -12,6 +12,8 @@ REPO = Path(__file__).resolve().parents[2]
 LEASH = REPO / "leash"
 sys.path[:0] = [str(LEASH), str(LEASH / "tests")]  # `app.*` and `helpers`
 
+from db import CONNECTION_KWARGS
+
 URL = dotenv_values(LEASH / ".env")["LEASH_TEST_DB"]
 NAME = urlsplit(URL).path.lstrip("/")
 assert urlsplit(URL).hostname in ("127.0.0.1", "localhost"), "breaker tests run on the local server only"
@@ -24,7 +26,7 @@ def connect():
     opened = []
 
     def _connect():
-        c = psycopg.connect(URL, autocommit=True, connect_timeout=5)
+        c = psycopg.connect(URL, **CONNECTION_KWARGS, connect_timeout=5)
         assert c.info.dbname == NAME
         opened.append(c)
         return c

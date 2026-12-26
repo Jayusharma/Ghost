@@ -11,15 +11,15 @@ from app.ledger.service import (
 
 
 def balance(conn, name):
-    return conn.execute("SELECT balance_paise FROM accounts WHERE name = %s", (name,)).fetchone()[0]
+    return conn.execute("SELECT balance_paise FROM accounts WHERE name = %s", (name,)).fetchone()["balance_paise"]
 
 
 def state(conn, payment_id):
-    return conn.execute("SELECT state FROM payments WHERE id = %s", (payment_id,)).fetchone()[0]
+    return conn.execute("SELECT state FROM payments WHERE id = %s", (payment_id,)).fetchone()["state"]
 
 
 def assert_books_balance(conn):
-    total = conn.execute("SELECT sum(balance_paise) FROM accounts").fetchone()[0]
+    total = conn.execute("SELECT sum(balance_paise) FROM accounts").fetchone()["sum"]
     assert total == 0
     mismatches = conn.execute(
         "SELECT a.name FROM accounts a "
@@ -138,4 +138,8 @@ def test_history_is_logged(conn):
         "SELECT from_state, to_state FROM payment_events WHERE payment_id = %s ORDER BY id",
         (payment_id,),
     ).fetchall()
-    assert rows == [("requested", "reserved"), ("reserved", "sent"), ("sent", "posted")]
+    assert rows == [
+        {"from_state": "requested", "to_state": "reserved"},
+        {"from_state": "reserved", "to_state": "sent"},
+        {"from_state": "sent", "to_state": "posted"},
+    ]

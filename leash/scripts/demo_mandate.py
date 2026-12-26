@@ -19,6 +19,7 @@ from app.mandates.keys import add_trusted_key, load_trusted_keys
 from app.mandates.service import create_mandate, verify_mandate
 from app.user.service import create_admin
 from app.utils.crypto import load_private_key, load_private_key_file
+from db import CONNECTION_KWARGS
 
 DEMO_KEYS = LEASH / "demo_keys.json"  # made-up keys for test runs
 REAL_KEYS = LEASH / "keys.json"  # your trusted admins, used by --main
@@ -27,7 +28,7 @@ MAIN_KEY_FILE = LEASH / "main_admin.key"  # private key for --main; git ignores 
 
 # Wipes the test database and demo_keys.json together, then applies all migrations.
 def fresh_test_db():
-    conn = psycopg.connect(dotenv_values(LEASH / ".env")["LEASH_TEST_DB"], autocommit=True)
+    conn = psycopg.connect(dotenv_values(LEASH / ".env")["LEASH_TEST_DB"], **CONNECTION_KWARGS)
     assert conn.info.dbname.endswith("_test"), "refusing to wipe a non-test database"
     conn.execute("DROP SCHEMA public CASCADE")
     conn.execute("CREATE SCHEMA public")
@@ -39,7 +40,7 @@ def fresh_test_db():
 
 # Connects to the real database; never wipes it.
 def main_db():
-    return psycopg.connect(dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"], autocommit=True)
+    return psycopg.connect(dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"], **CONNECTION_KWARGS)
 
 
 # Test run: a made-up admin, written to demo_keys.json.
@@ -49,7 +50,7 @@ def demo_signer(conn, tag):
     user_id = conn.execute(
         "INSERT INTO users (name, username, role) VALUES ('Priya (demo)', %s, 'ADMIN') RETURNING id",
         (f"priya-demo-{tag}",),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     add_trusted_key(DEMO_KEYS, user_id, 1, public_bytes)
     print(DEMO_KEYS.read_text())
     return user_id, private_key, load_trusted_keys(DEMO_KEYS), 1
@@ -111,12 +112,12 @@ def main():
     agent_id = conn.execute(
         "INSERT INTO agents (name, role, token_hash) VALUES (%s, 'PAYER', %s) RETURNING id",
         (f"ap-bot-{tag}", uuid.uuid4().bytes),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     vendor_id = conn.execute(
         "INSERT INTO vendors (name, bank_account, bank_ifsc, created_by) "
         "VALUES (%s, '123456', 'TEST0001', %s) RETURNING id",
         (f"Acme-{tag}", user_id),
-    ).fetchone()[0]
+    ).fetchone()["id"]
     mandate_id = create_mandate(conn, agent_id, user_id, private_key, {
         "allowed_vendor_ids": [str(vendor_id)],
         "per_payment_limit_paise": 1_000_000,
@@ -127,7 +128,8 @@ def main():
         "expires_at": "2027-01-01T00:00:00+00:00",
     }, trusted, key_version=key_version)
 
-    body, signature = conn.execute("SELECT body, signature FROM mandates WHERE id = %s", (mandate_id,)).fetchone()
+    row = conn.execute("SELECT body, signature FROM mandates WHERE id = %s", (mandate_id,)).fetchone()
+    body, signature = row["body"], row["signature"]
     print(f"  mandate id: {mandate_id}")
     print("  signed text:")
     print(json.dumps(json.loads(body), indent=4))

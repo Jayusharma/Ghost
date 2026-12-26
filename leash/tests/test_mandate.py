@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.mandates.keys import add_trusted_key, load_trusted_keys
 from app.mandates.service import SIGNATURE_TAG, create_mandate, revoke_mandate, verify_mandate
+from db import CONNECTION_KWARGS
 
 VENDOR = "11111111-1111-4111-8111-111111111111"
 TERMS = {
@@ -30,7 +31,7 @@ def add_admin(conn, username):
     return conn.execute(
         "INSERT INTO users (name, username, role) VALUES (%s, %s, 'ADMIN') RETURNING id",
         (username, username),
-    ).fetchone()[0]
+    ).fetchone()["id"]
 
 
 @pytest.fixture
@@ -39,7 +40,7 @@ def world(conn):
     user = add_admin(conn, "priya")
     agent = conn.execute(
         "INSERT INTO agents (name, role, token_hash) VALUES ('payer', 'PAYER', '\\x01') RETURNING id"
-    ).fetchone()[0]
+    ).fetchone()["id"]
     return {"key": key, "user": user, "agent": agent, "trusted": {str(user): {"1": public_bytes(key).hex()}}}
 
 
@@ -48,7 +49,7 @@ def make(conn, world, terms=TERMS, **kwargs):
 
 
 def column(conn, mandate_id, name):
-    return conn.execute(f"SELECT {name} FROM mandates WHERE id = %s", (mandate_id,)).fetchone()[0]
+    return conn.execute(f"SELECT {name} FROM mandates WHERE id = %s", (mandate_id,)).fetchone()[name]
 
 
 def test_valid_mandate_verifies(conn, world):
@@ -70,7 +71,7 @@ def forge(conn, world, user_id, attacker):
         "INSERT INTO mandates (mandate_group_id, version, agent_id, body, signature, key_version, created_by) "
         "VALUES (%s, 1, %s, %s, %s, 1, %s) RETURNING id",
         (body["mandate_group_id"], world["agent"], text, attacker.sign(SIGNATURE_TAG + text.encode()), user_id),
-    ).fetchone()[0]
+    ).fetchone()["id"]
 
 
 def test_a_forged_mandate_in_a_real_admins_name_is_rejected(conn, world):
@@ -189,14 +190,14 @@ def test_two_replacements_at_once_both_succeed(conn, world):
     group = column(conn, make(conn, world), "mandate_group_id")
 
     def replace(_):
-        with psycopg.connect(os.environ["LEASH_TEST_DB"], autocommit=True) as other:
+        with psycopg.connect(os.environ["LEASH_TEST_DB"], **CONNECTION_KWARGS) as other:
             return make(other, world, mandate_group_id=group)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(replace, range(2)))
 
     rows = conn.execute("SELECT version, status FROM mandates ORDER BY version").fetchall()
-    assert rows == [(1, "RETIRED"), (2, "RETIRED"), (3, "ACTIVE")]
+    assert [(r["version"], r["status"]) for r in rows] == [(1, "RETIRED"), (2, "RETIRED"), (3, "ACTIVE")]
 
 
 # --- the trusted keys file ------------------------------------------------
