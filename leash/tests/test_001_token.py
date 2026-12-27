@@ -1,3 +1,4 @@
+# Step 2: whose token is this?
 from app.agents.service import authenticate_agent, create_agent
 
 
@@ -5,7 +6,6 @@ def test_right_token_finds_the_agent(conn):
     agent_id, token = create_agent(conn, "payer", "PAYER")
 
     agent = authenticate_agent(conn, token)
-    print("agent" , agent)
 
     assert agent == {"id": agent_id, "role": "PAYER", "active": True}
 

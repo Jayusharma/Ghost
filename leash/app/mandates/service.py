@@ -184,8 +184,14 @@ def verify_mandate(conn, mandate_id, trusted_keys):
 
 # Cancels an active mandate for good.
 def revoke_mandate(conn, mandate_id):
-    row = conn.execute(
-        "UPDATE mandates SET status = 'REVOKED' WHERE id = %s AND status = 'ACTIVE' RETURNING id", (mandate_id,)
-    ).fetchone()
-    if row is None:
-        raise ValueError("no active mandate with that id")
+    with conn.transaction():
+        found = conn.execute("SELECT mandate_group_id FROM mandates WHERE id = %s", (mandate_id,)).fetchone()
+        if found is None:
+            raise ValueError("no active mandate with that id")
+        # waits for a replacement or a payment in progress, so neither can slip past the revoke
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(found["mandate_group_id"]),))
+        row = conn.execute(
+            "UPDATE mandates SET status = 'REVOKED' WHERE id = %s AND status = 'ACTIVE' RETURNING id", (mandate_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("no active mandate with that id")

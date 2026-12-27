@@ -10,6 +10,11 @@ def request_payment(conn, agent_id, vendor_id, mandate_id, amount_paise, invoice
         ).fetchone()
         if row is None:
             row = conn.execute(
-                "SELECT id FROM payments WHERE idempotency_key = %s", (idempotency_key,)
+                "SELECT id, agent_id, vendor_id, amount_paise FROM payments WHERE idempotency_key = %s",
+                (idempotency_key,),
             ).fetchone()
+            # second line of defence: a reused key must never stand for a different payment
+            if (str(row["agent_id"]), str(row["vendor_id"]), row["amount_paise"]) != (
+                    str(agent_id), str(vendor_id), amount_paise):
+                raise ValueError("idempotency key was already used for a different payment")
         return row["id"]

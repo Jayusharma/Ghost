@@ -1,3 +1,4 @@
+# Step 13: record the decision so it can't be quietly changed.
 import hashlib
 import json
 
@@ -9,6 +10,7 @@ from app.audit.service import (
     append_audit,
     checkpoint,
     inclusion_proof,
+    mth,
     read_checkpoints,
     root,
     save_checkpoint,
@@ -81,6 +83,11 @@ def test_root_matches_hand_built_tree(conn, n):
     }[n]()
 
     assert root(conn) == expected
+    assert mth(l) == expected
+
+
+def test_empty_log_has_the_hash_of_nothing():
+    assert mth([]) == H(b"")
 
 
 def test_root_of_old_size_does_not_change_after_appends(conn):

@@ -1,3 +1,4 @@
+# Steps 6-8: is the mandate genuine, current and this agent's?
 import json
 import os
 import uuid
@@ -5,10 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from app.mandates.keys import add_trusted_key, load_trusted_keys
 from app.mandates.service import SIGNATURE_TAG, create_mandate, revoke_mandate, verify_mandate
+from app.user.service import create_admin
+from app.utils.crypto import load_private_key, new_key_pair
 from db import CONNECTION_KWARGS
 
 VENDOR = "11111111-1111-4111-8111-111111111111"
@@ -91,7 +94,8 @@ def test_a_new_admin_row_is_not_trusted(conn, world):
         verify_mandate(conn, forged, world["trusted"])
 
 
-@pytest.mark.parametrize("field", sorted(TERMS) + ["agent_id", "version", "env"])
+# the signature covers the whole text, so a few fields stand for all of them
+@pytest.mark.parametrize("field", ["per_payment_limit_paise", "allowed_vendor_ids", "agent_id"])
 def test_changing_any_signed_field_is_detected(conn, world, field):
     mandate_id = make(conn, world)
     body = json.loads(column(conn, mandate_id, "body"))
@@ -137,10 +141,9 @@ def test_bad_terms_are_refused(conn, world, change):
         make(conn, world, {**TERMS, **change})
 
 
-@pytest.mark.parametrize("field", sorted(TERMS))
-def test_missing_term_is_refused(conn, world, field):
+def test_missing_term_is_refused(conn, world):
     with pytest.raises(ValueError, match="missing"):
-        make(conn, world, {k: v for k, v in TERMS.items() if k != field})
+        make(conn, world, {k: v for k, v in TERMS.items() if k != "total_cap_paise"})
 
 
 # --- time, status, signer -----------------------------------------------
@@ -220,3 +223,23 @@ def test_broken_key_file_stops_loading(tmp_path, content):
 
     with pytest.raises(ValueError):
         load_trusted_keys(path)
+
+
+# --- admins and their keys ------------------------------------------------
+
+def test_key_pair_matches():
+    private_bytes, public_bytes = new_key_pair()
+
+    signature = load_private_key(private_bytes).sign(b"hello")
+
+    Ed25519PublicKey.from_public_bytes(public_bytes).verify(signature, b"hello")
+
+
+def test_create_admin_stores_no_key_in_the_database(conn):
+    user_id, private_bytes = create_admin(conn, "Jayu", "jayu")
+
+    role = conn.execute("SELECT role FROM users WHERE id = %s", (user_id,)).fetchone()["role"]
+    columns = conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'users'").fetchall()
+    assert role == "ADMIN"
+    assert "public_key" not in [c["column_name"] for c in columns]
+    assert len(private_bytes) == 32

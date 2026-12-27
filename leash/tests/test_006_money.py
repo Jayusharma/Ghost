@@ -1,13 +1,9 @@
+# Step 12 and after: hold the money, then record what the bank did.
+import psycopg
 import pytest
-from helpers import make_payment
-from app.ledger.service import (
-    mark_paid,
-    mark_sent,
-    mark_unknown,
-    payment_refused,
-    reserve,
-    topup,
-)
+
+from helpers import make_accounts, make_payment
+from app.ledger.service import mark_paid, mark_sent, mark_unknown, payment_refused, reserve, topup
 
 
 def balance(conn, name):
@@ -34,6 +30,47 @@ def funded_payment(conn):
     topup(conn, 5000000)
     return payment_id
 
+
+# --- money comes in and is held ---------------------------------------------
+
+def test_topup_adds_money_to_operating(conn):
+    make_accounts(conn)
+
+    topup(conn, 5000000)
+
+    assert balance(conn, "OPERATING") == 5000000
+    assert balance(conn, "EXTERNAL") == -5000000
+    total = conn.execute("SELECT sum(balance_paise) FROM accounts").fetchone()["sum"]
+    assert total == 0
+
+
+def test_reserve_moves_money_and_state(conn):
+    payment_id = make_payment(conn)
+    topup(conn, 5000000)
+
+    reserve(conn, payment_id)
+
+    assert balance(conn, "OPERATING") == 3800000
+    assert balance(conn, "RESERVED") == 1200000
+    assert balance(conn, "EXTERNAL") == -5000000
+    assert state(conn, payment_id) == "reserved"
+
+
+def test_overspend_is_refused_and_nothing_changes(conn):
+    payment_id = make_payment(conn, amount=6000000)
+    topup(conn, 5000000)    
+
+    with pytest.raises(psycopg.errors.CheckViolation):
+        reserve(conn, payment_id)
+
+    assert balance(conn, "OPERATING") == 5000000
+    assert balance(conn, "RESERVED") == 0
+    assert state(conn, payment_id) == "requested"
+    count = conn.execute("SELECT count(*) FROM transfers").fetchone()["count"]
+    assert count == 1
+
+
+# --- what the bank can answer -------------------------------------------------
 
 def test_happy_path_is_paid(conn):
     payment_id = funded_payment(conn)
