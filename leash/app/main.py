@@ -1,8 +1,9 @@
 # The Leash server. Run from leash/:  ..\\.venv\\Scripts\\python.exe -m uvicorn app.main:app
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
+from app.auth.dependencies import authenticate
 from app.gate.router import router
 from db import pool
 
@@ -15,4 +16,5 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Leash", lifespan=lifespan)
-app.include_router(router)
+# every route an agent can reach is authenticated here, whether or not the route remembers to ask
+app.include_router(router, dependencies=[Depends(authenticate)])

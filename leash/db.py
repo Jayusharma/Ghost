@@ -16,3 +16,9 @@ pool = ConnectionPool(
     open=False,
     kwargs=CONNECTION_KWARGS,
 )
+
+
+# One connection for the length of a request, returned to the pool afterwards.
+def get_conn():
+    with pool.connection() as conn:
+        yield conn

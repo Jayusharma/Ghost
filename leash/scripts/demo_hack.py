@@ -57,7 +57,7 @@ def main():
 
     print("\n3. Attacker adds their OWN admin instead")
     mallory = conn.execute(
-        "INSERT INTO users (name, username, role) VALUES ('Mallory', 'mallory', 'ADMIN') RETURNING id"
+        "INSERT INTO users (name, username, role, status) VALUES ('Mallory', 'mallory', 'ADMIN', 'ACTIVE') RETURNING id"
     ).fetchone()["id"]
     forged = forge(conn, real_body, mallory, attacker)
     check(conn, "our check (key from the trusted file)", forged, trusted)

@@ -87,7 +87,7 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
     group_id = str(uuid.UUID(str(mandate_group_id or uuid.uuid4())))
 
     with conn.transaction():
-        user = conn.execute("SELECT role, active FROM users WHERE id = %s", (created_by,)).fetchone()
+        user = conn.execute("SELECT role, status = 'ACTIVE' AS active FROM users WHERE id = %s", (created_by,)).fetchone()
         if user is None:
             raise ValueError("signer not found")
         _require_admin(user["role"], user["active"])
@@ -142,7 +142,7 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
 def verify_mandate(conn, mandate_id, trusted_keys):
     row = conn.execute(
         "SELECT m.mandate_group_id, m.version, m.agent_id, m.created_by, m.key_version, m.body, m.signature, "
-        "m.status, u.role, u.active, clock_timestamp() AS now "  # database time, not this server's
+        "m.status, u.role, u.status = 'ACTIVE' AS active, clock_timestamp() AS now "  # database time, not this server's
         "FROM mandates m JOIN users u ON u.id = m.created_by WHERE m.id = %s",
         (mandate_id,),
     ).fetchone()

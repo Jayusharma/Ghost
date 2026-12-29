@@ -48,7 +48,7 @@ def demo_signer(conn, tag):
     private_key = Ed25519PrivateKey.generate()  # stays in memory, never saved
     public_bytes = private_key.public_key().public_bytes_raw()
     user_id = conn.execute(
-        "INSERT INTO users (name, username, role) VALUES ('Priya (demo)', %s, 'ADMIN') RETURNING id",
+        "INSERT INTO users (name, username, role, status) VALUES ('Priya (demo)', %s, 'ADMIN', 'ACTIVE') RETURNING id",
         (f"priya-demo-{tag}",),
     ).fetchone()["id"]
     add_trusted_key(DEMO_KEYS, user_id, 1, public_bytes)

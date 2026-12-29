@@ -28,7 +28,7 @@ def public_hex(key):
 
 def add_admin(conn, name):
     return conn.execute(
-        "INSERT INTO users (name, username, role) VALUES (%s, %s, 'ADMIN') RETURNING id", (name, name)
+        "INSERT INTO users (name, username, role, status) VALUES (%s, %s, 'ADMIN', 'ACTIVE') RETURNING id", (name, name)
     ).fetchone()["id"]
 
 
@@ -109,10 +109,10 @@ def test_md04_only_a_payer_agent_gets_a_mandate(conn, world):
 
 def test_md05_mandate_of_a_removed_admin_stays_dead(conn, world):
     mandate_id = make(conn, world)
-    conn.execute("UPDATE users SET active = false WHERE id = %s", (world["user"],))
+    conn.execute("UPDATE users SET status = 'DISABLED' WHERE id = %s", (world["user"],))
     refused(conn, world, mandate_id)
 
-    conn.execute("UPDATE users SET active = true WHERE id = %s", (world["user"],))
+    conn.execute("UPDATE users SET status = 'ACTIVE' WHERE id = %s", (world["user"],))
 
     refused(conn, world, mandate_id)
 

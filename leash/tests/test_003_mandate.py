@@ -32,7 +32,7 @@ def public_bytes(private_key):
 
 def add_admin(conn, username):
     return conn.execute(
-        "INSERT INTO users (name, username, role) VALUES (%s, %s, 'ADMIN') RETURNING id",
+        "INSERT INTO users (name, username, role, status) VALUES (%s, %s, 'ADMIN', 'ACTIVE') RETURNING id",
         (username, username),
     ).fetchone()["id"]
 
