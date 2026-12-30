@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 
@@ -16,7 +17,7 @@ TRUSTED_KEYS = LEASH / "keys.json"
 
 
 # Creates an admin: user row, private key file, and public key in the trusted list.
-def main():
+async def main():
     if len(sys.argv) != 4:
         sys.exit("usage: python scripts/create_admin.py <name> <username> <private-key-file.key>")
     name, username, key_file = sys.argv[1], sys.argv[2], Path(sys.argv[3])
@@ -28,9 +29,9 @@ def main():
     load_trusted_keys(TRUSTED_KEYS)  # fail before creating anything if the list is broken
 
     url = dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"]
-    with psycopg.connect(url, **CONNECTION_KWARGS) as conn:
-        with conn.transaction():
-            user_id, private_bytes = create_admin(conn, name, username)
+    async with await psycopg.AsyncConnection.connect(url, **CONNECTION_KWARGS) as conn:
+        async with conn.transaction():
+            user_id, private_bytes = await create_admin(conn, name, username)
             with key_file.open("x") as f:
                 f.write(private_bytes.hex())
             public_bytes = load_private_key(private_bytes).public_key().public_bytes_raw()
@@ -41,4 +42,4 @@ def main():
     print(f"public key added to {TRUSTED_KEYS} - review and commit that change")
 
 
-main()
+asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)  # psycopg needs this loop on Windows

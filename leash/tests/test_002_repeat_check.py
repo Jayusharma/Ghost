@@ -9,24 +9,24 @@ from helpers import add_mandate, make_parties
 
 
 @pytest.fixture
-def world(conn):
-    return make_parties(conn)
+async def world(conn):
+    return await make_parties(conn)
 
 
 @pytest.fixture
-def first(conn, world):
+async def first(conn, world):
     """INV-42 for 6,000 rupees, already saved under version 1 of a mandate."""
     group = uuid.uuid4()
-    row = add_mandate(conn, world, group)
+    row = await add_mandate(conn, world, group)
     key = invoice_key(world["vendor"], "INV-42")
-    payment = request_payment(conn, world["agent"], world["vendor"], row, 600_000, "INV-42", key)
+    payment = await request_payment(conn, world["agent"], world["vendor"], row, 600_000, "INV-42", key)
     return {"group": group, "mandate": row, "key": key, "payment": payment}
 
 
-def test_a_new_invoice_is_not_a_repeat(conn, world, first):
+async def test_a_new_invoice_is_not_a_repeat(conn, world, first):
     key = invoice_key(world["vendor"], "INV-43")
 
-    assert find_repeat(conn, key, world["agent"], first["group"], 600_000) is None
+    assert await find_repeat(conn, key, world["agent"], first["group"], 600_000) is None
 
 
 def test_spaces_and_capitals_do_not_make_a_new_invoice(world):
@@ -38,35 +38,35 @@ def test_an_empty_invoice_number_is_refused(world):
         invoice_key(world["vendor"], "   ")
 
 
-def test_the_same_request_gets_the_first_payment_back(conn, world, first):
-    found = find_repeat(conn, first["key"], world["agent"], first["group"], 600_000)
+async def test_the_same_request_gets_the_first_payment_back(conn, world, first):
+    found = await find_repeat(conn, first["key"], world["agent"], first["group"], 600_000)
 
     assert found == {"payment_id": first["payment"], "state": "requested", "same": True}
 
 
-def test_a_retry_after_a_new_mandate_version_is_still_the_same(conn, world, first):
-    conn.execute("UPDATE mandates SET status = 'RETIRED' WHERE id = %s", (first["mandate"],))
-    add_mandate(conn, world, first["group"], version=2)
+async def test_a_retry_after_a_new_mandate_version_is_still_the_same(conn, world, first):
+    await conn.execute("UPDATE mandates SET status = 'RETIRED' WHERE id = %s", (first["mandate"],))
+    await add_mandate(conn, world, first["group"], version=2)
 
-    assert find_repeat(conn, first["key"], world["agent"], first["group"], 600_000)["same"]
+    assert (await find_repeat(conn, first["key"], world["agent"], first["group"], 600_000))["same"]
 
 
 @pytest.mark.parametrize("change", ["amount", "agent", "mandate"])
-def test_any_changed_detail_is_not_the_same_request(conn, world, first, change):
+async def test_any_changed_detail_is_not_the_same_request(conn, world, first, change):
     request = {"agent_id": world["agent"], "mandate_group_id": first["group"], "amount_paise": 600_000}
     request |= {"amount": {"amount_paise": 6_000_000}, "agent": {"agent_id": uuid.uuid4()},
                 "mandate": {"mandate_group_id": uuid.uuid4()}}[change]
 
-    assert find_repeat(conn, first["key"], **request)["same"] is False
+    assert (await find_repeat(conn, first["key"], **request))["same"] is False
 
 
-def test_saving_the_same_payment_twice_keeps_one(conn, world, first):
-    again = request_payment(conn, world["agent"], world["vendor"], first["mandate"], 600_000, "INV-42", first["key"])
+async def test_saving_the_same_payment_twice_keeps_one(conn, world, first):
+    again = await request_payment(conn, world["agent"], world["vendor"], first["mandate"], 600_000, "INV-42", first["key"])
 
     assert again == first["payment"]
-    assert conn.execute("SELECT count(*) FROM payments").fetchone()["count"] == 1
+    assert (await (await conn.execute("SELECT count(*) FROM payments")).fetchone())["count"] == 1
 
 
-def test_saving_refuses_a_reused_key_with_a_new_amount(conn, world, first):
+async def test_saving_refuses_a_reused_key_with_a_new_amount(conn, world, first):
     with pytest.raises(ValueError):
-        request_payment(conn, world["agent"], world["vendor"], first["mandate"], 6_000_000, "INV-42", first["key"])
+        await request_payment(conn, world["agent"], world["vendor"], first["mandate"], 6_000_000, "INV-42", first["key"])

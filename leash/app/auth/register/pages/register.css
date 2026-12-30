@@ -1,0 +1,40 @@
+/* Plain and light: white page, grey text, one dark button. */
+* { box-sizing: border-box; margin: 0; }
+
+body {
+  background: #fff;
+  color: #222;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+header {
+  padding: 16px 24px;
+  border-bottom: 1px solid #e5e5e5;
+  font-weight: 600;
+}
+
+main {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 72px 24px;
+}
+
+h1 { font-size: 1.375rem; font-weight: 600; margin-bottom: 8px; }
+p { color: #666; }
+
+button {
+  margin-top: 24px;
+  padding: 10px 24px;
+  border: 1px solid #222;
+  border-radius: 6px;
+  background: #222;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover { background: #444; }
+button:focus-visible { outline: 2px solid #222; outline-offset: 2px; }
+button:disabled { opacity: 0.4; cursor: default; }
+
+#status { min-height: 1.5em; margin-top: 16px; font-size: 0.875rem; }

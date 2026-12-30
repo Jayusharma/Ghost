@@ -1,4 +1,5 @@
 """Breaker tests share the throwaway test database. Only ever wipes a database ending in _test."""
+import asyncio
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,28 +22,33 @@ assert NAME.endswith("_test"), "refusing to wipe a non-test database"
 
 
 @pytest.fixture
-def connect():
+def anyio_backend():
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
+
+
+@pytest.fixture
+async def connect(anyio_backend):
     """Opens extra connections and closes them all afterwards."""
     opened = []
 
-    def _connect():
-        c = psycopg.connect(URL, **CONNECTION_KWARGS, connect_timeout=5)
+    async def _connect():
+        c = await psycopg.AsyncConnection.connect(URL, **CONNECTION_KWARGS, connect_timeout=5)
         assert c.info.dbname == NAME
         opened.append(c)
         return c
 
     yield _connect
     for c in opened:
-        c.close()
+        await c.close()
 
 
 @pytest.fixture
-def conn(connect):
-    c = connect()
-    c.execute("DROP SCHEMA public CASCADE")
-    c.execute("CREATE SCHEMA public")
+async def conn(connect):
+    c = await connect()
+    await c.execute("DROP SCHEMA public CASCADE")
+    await c.execute("CREATE SCHEMA public")
     for file in sorted((LEASH / "migrations").glob("*.sql")):
-        c.execute(file.read_text(encoding="utf-8"))
+        await c.execute(file.read_text(encoding="utf-8"))
     return c
 
 

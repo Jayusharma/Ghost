@@ -10,12 +10,12 @@ def invoice_key(vendor_id, invoice_number):
 
 
 # None for a new invoice; otherwise the earlier payment, and whether this is the very same request.
-def find_repeat(conn, key, agent_id, mandate_group_id, amount_paise):
-    row = conn.execute(
+async def find_repeat(conn, key, agent_id, mandate_group_id, amount_paise):
+    row = await (await conn.execute(
         "SELECT p.id, p.state, p.agent_id, p.amount_paise, m.mandate_group_id "  # group, so a new version still matches
         "FROM payments p JOIN mandates m ON m.id = p.mandate_id WHERE p.idempotency_key = %s",
         (key,),
-    ).fetchone()
+    )).fetchone()
     if row is None:
         return None
     same = (str(row["agent_id"]), str(row["mandate_group_id"]), row["amount_paise"]) == (
@@ -24,14 +24,14 @@ def find_repeat(conn, key, agent_id, mandate_group_id, amount_paise):
 
 
 # What a mandate has used: (total spent, payments made today), across all its versions.
-def spending(conn, mandate_group_id):
-    row = conn.execute(
+async def spending(conn, mandate_group_id):
+    row = await (await conn.execute(
         "SELECT coalesce(sum(p.amount_paise), 0)::bigint AS spent_paise, "  # sum of bigint is a Decimal without the cast
         "count(*) FILTER (WHERE p.created_at >= date_trunc('day', now(), 'Asia/Kolkata')) AS payments_today "
         "FROM payments p JOIN mandates m ON m.id = p.mandate_id "
         "WHERE m.mandate_group_id = %s AND p.state <> 'released'",  # released money came back
         (mandate_group_id,),
-    ).fetchone()
+    )).fetchone()
     return row["spent_paise"], row["payments_today"]
 
 

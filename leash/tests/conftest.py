@@ -1,3 +1,4 @@
+import asyncio
 import os 
 from pathlib import Path 
 
@@ -12,12 +13,18 @@ load_dotenv(ROOT / ".env")
 DB = os.environ["LEASH_TEST_DB"]
 MIGRATIONS = ROOT / "migrations"
 
+# Async tests run on the same event loop type as the server (see app/main.py).
 @pytest.fixture
-def conn():
+def anyio_backend():
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
+
+
+@pytest.fixture
+async def conn(anyio_backend):
     assert DB.endswith("_test"), "refusing to wipe a non-test database"
-    with psycopg.connect(DB, **CONNECTION_KWARGS, connect_timeout=5) as c:
-        c.execute("DROP SCHEMA public CASCADE")
-        c.execute("CREATE SCHEMA public")
+    async with await psycopg.AsyncConnection.connect(DB, **CONNECTION_KWARGS, connect_timeout=5) as c:
+        await c.execute("DROP SCHEMA public CASCADE")
+        await c.execute("CREATE SCHEMA public")
         for file in sorted(MIGRATIONS.glob("*.sql")):
-            c.execute(file.read_text())
+            await c.execute(file.read_text())
         yield c

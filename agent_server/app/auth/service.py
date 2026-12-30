@@ -2,7 +2,7 @@
 import secrets
 from urllib.parse import urlencode
 from uuid import uuid4
-
+    
 from app import config
 
 PRE_LOGIN_SECONDS = 600  # the same 10 minutes as the column default in 001_auth.sql

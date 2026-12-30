@@ -12,8 +12,8 @@ bearer = HTTPBearer(auto_error=False)  # reads "Authorization: Bearer <token>"; 
 
 
 # Authentication: whose token is this? One identical 401 for every failure, so nothing leaks.
-def authenticate(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), conn=Depends(get_conn)):
-    agent = authenticate_agent(conn, credentials.credentials) if credentials else None
+async def authenticate(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), conn=Depends(get_conn)):
+    agent = await authenticate_agent(conn, credentials.credentials) if credentials else None
     if agent is None:
         log.warning("request with a missing or unknown token")
         raise HTTPException(401, "missing or unknown token", headers={"WWW-Authenticate": "Bearer"})

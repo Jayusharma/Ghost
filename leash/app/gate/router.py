@@ -7,5 +7,5 @@ router = APIRouter(prefix="/v1")
 
 
 @router.post("/payments")
-def create_payment(agent=Depends(require_payer)):
+async def create_payment(agent=Depends(require_payer)):
     raise HTTPException(501, "payments are not built yet")  # never say yes from a half-built gate

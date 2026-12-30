@@ -71,76 +71,76 @@ def mth(leaves):
 
 
 # Number of entries in the log.
-def tree_size(conn):
-    return conn.execute("SELECT COALESCE(max(leaf_index) + 1, 0) AS size FROM audit_log").fetchone()["size"]
+async def tree_size(conn):
+    return (await (await conn.execute("SELECT COALESCE(max(leaf_index) + 1, 0) AS size FROM audit_log")).fetchone())["size"]
 
 
 # Reads one stored hash: level 0 is a leaf, higher levels are inner nodes.
-def _node(conn, level, idx):
+async def _node(conn, level, idx):
     if level == 0:
-        row = conn.execute("SELECT entry_hash AS hash FROM audit_log WHERE leaf_index = %s", (idx,)).fetchone()
+        row = await (await conn.execute("SELECT entry_hash AS hash FROM audit_log WHERE leaf_index = %s", (idx,))).fetchone()
     else:
-        row = conn.execute("SELECT hash FROM audit_nodes WHERE level = %s AND idx = %s", (level, idx)).fetchone()
+        row = await (await conn.execute("SELECT hash FROM audit_nodes WHERE level = %s AND idx = %s", (level, idx))).fetchone()
     if row is None:
         raise ValueError(f"audit node ({level}, {idx}) is missing")
     return bytes(row["hash"])
 
 
 # Saves every inner node that the new leaf completes.
-def _add_nodes(conn, index, leaf):
+async def _add_nodes(conn, index, leaf):
     current, level, pos = leaf, 0, index
     while pos & 1:
-        current = _node_hash(_node(conn, level, pos - 1), current)
+        current = _node_hash(await _node(conn, level, pos - 1), current)
         level += 1
         pos >>= 1
-        conn.execute("INSERT INTO audit_nodes (level, idx, hash) VALUES (%s, %s, %s)", (level, pos, current))
+        await conn.execute("INSERT INTO audit_nodes (level, idx, hash) VALUES (%s, %s, %s)", (level, pos, current))
 
 
 # Writes one decision, its leaf and its nodes in a single transaction.
-def append_audit(conn, decision, reason, agent_id=None, user_label=None, mandate_id=None, vendor_id=None, amount_paise=None):
-    with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))  # one writer at a time
-        created_at = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
+async def append_audit(conn, decision, reason, agent_id=None, user_label=None, mandate_id=None, vendor_id=None, amount_paise=None):
+    async with conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))  # one writer at a time
+        created_at = (await (await conn.execute("SELECT clock_timestamp() AS now")).fetchone())["now"]
         leaf = _leaf_hash(created_at, decision, reason, agent_id, user_label, mandate_id, vendor_id, amount_paise)
-        index = tree_size(conn)
-        audit_id = conn.execute(
+        index = await tree_size(conn)
+        audit_id = (await (await conn.execute(
             "INSERT INTO audit_log (leaf_index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, entry_hash) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (index, created_at, agent_id, user_label, mandate_id, vendor_id, amount_paise, decision, reason, leaf),
-        ).fetchone()["id"]
-        _add_nodes(conn, index, leaf)
+        )).fetchone())["id"]
+        await _add_nodes(conn, index, leaf)
         return audit_id
 
 
 # Root of n entries from position start, using stored hashes.
-def _subtree(conn, start, n):
+async def _subtree(conn, start, n):
     if n == 0:
         return EMPTY_ROOT
     if n & (n - 1) == 0:  # a full block is already stored
-        return _node(conn, n.bit_length() - 1, start // n)
+        return await _node(conn, n.bit_length() - 1, start // n)
     k = _split(n)
-    return _node_hash(_subtree(conn, start, k), _subtree(conn, start + k, n - k))
+    return _node_hash(await _subtree(conn, start, k), await _subtree(conn, start + k, n - k))
 
 
 # Root of the first `size` entries, using stored hashes.
-def root(conn, size=None):
-    size = tree_size(conn) if size is None else size
-    return _subtree(conn, 0, size)
+async def root(conn, size=None):
+    size = await tree_size(conn) if size is None else size
+    return await _subtree(conn, 0, size)
 
 
 # Current size and root.
-def checkpoint(conn):
-    size = tree_size(conn)
-    return size, _subtree(conn, 0, size)
+async def checkpoint(conn):
+    size = await tree_size(conn)
+    return size, await _subtree(conn, 0, size)
 
 
 # Recomputes leaves from the rows and fails if a row is missing or changed.
-def _row_leaves(conn, start, end):
-    rows = conn.execute(
+async def _row_leaves(conn, start, end):
+    rows = await (await conn.execute(
         f"SELECT leaf_index, entry_hash, {LEAF_COLUMNS} FROM audit_log "
         "WHERE leaf_index >= %s AND leaf_index < %s ORDER BY leaf_index",
         (start, end),
-    ).fetchall()
+    )).fetchall()
     if len(rows) != end - start:
         raise ValueError(f"audit rows are missing between {start} and {end}")
     leaves = []
@@ -154,29 +154,29 @@ def _row_leaves(conn, start, end):
 
 
 # Root built on old stored blocks plus new leaves, checking every newly stored node.
-def _checked_root(conn, start, n, old_size, new_leaves):
+async def _checked_root(conn, start, n, old_size, new_leaves):
     if n == 0:
         return EMPTY_ROOT
     if start + n <= old_size:
-        return _subtree(conn, start, n)
+        return await _subtree(conn, start, n)
     if n == 1:
         return new_leaves[start - old_size]
     k = _split(n)
     value = _node_hash(
-        _checked_root(conn, start, k, old_size, new_leaves),
-        _checked_root(conn, start + k, n - k, old_size, new_leaves),
+        await _checked_root(conn, start, k, old_size, new_leaves),
+        await _checked_root(conn, start + k, n - k, old_size, new_leaves),
     )
-    if n & (n - 1) == 0 and value != _subtree(conn, start, n):  # only full blocks are stored
+    if n & (n - 1) == 0 and value != await _subtree(conn, start, n):  # only full blocks are stored
         raise ValueError(f"stored node over rows {start} to {start + n - 1} is wrong")
     return value
 
 
 # Full check: rebuilds the root from the rows and compares it with a checkpoint.
-def verify_checkpoint(conn, size, root_hash):
-    leaves = _row_leaves(conn, 0, size)
+async def verify_checkpoint(conn, size, root_hash):
+    leaves = await _row_leaves(conn, 0, size)
     if mth(leaves) != root_hash:
         raise ValueError("audit log does not match the checkpoint")
-    _checked_root(conn, 0, size, 0, leaves)  # also catches damaged stored nodes
+    await _checked_root(conn, 0, size, 0, leaves)  # also catches damaged stored nodes
 
 
 # Where each partner of a leaf sits, listed from the bottom up.
@@ -196,8 +196,8 @@ def _path(index, size):
 
 
 # Collects the partner hashes that link one entry to the root.
-def inclusion_proof(conn, index, size):
-    return [_subtree(conn, start, n) for start, n, _ in _path(index, size)]
+async def inclusion_proof(conn, index, size):
+    return [await _subtree(conn, start, n) for start, n, _ in _path(index, size)]
 
 
 # Climbs from a leaf to the root with the partners; needs no database.
@@ -212,9 +212,9 @@ def verify_inclusion(leaf, index, size, proof, root_hash):
 
 
 # Checks one row against a checkpoint without reading the other rows.
-def verify_entry(conn, index, size, root_hash):
-    proof = inclusion_proof(conn, index, size)
-    leaf = _row_leaves(conn, index, index + 1)[0]
+async def verify_entry(conn, index, size, root_hash):
+    proof = await inclusion_proof(conn, index, size)
+    leaf = (await _row_leaves(conn, index, index + 1))[0]
     if not verify_inclusion(leaf, index, size, proof, root_hash):
         raise ValueError(f"audit row {index} does not match the checkpoint")
 
@@ -237,16 +237,16 @@ def read_checkpoints(path, public_key):
 
 
 # Checks the log against the last checkpoint, then signs and saves a new one.
-def save_checkpoint(conn, path, private_key):
+async def save_checkpoint(conn, path, private_key):
     notes = read_checkpoints(path, private_key.public_key())
     old_size, old_root = notes[-1] if notes else (0, EMPTY_ROOT)
-    size = tree_size(conn)
+    size = await tree_size(conn)
     if size < old_size:
         raise ValueError(f"audit log has {size} entries, last checkpoint says {old_size}")
-    if _subtree(conn, 0, old_size) != old_root:
+    if await _subtree(conn, 0, old_size) != old_root:
         raise ValueError("stored hashes no longer match the last checkpoint")
 
-    root_hash = _checked_root(conn, 0, size, old_size, _row_leaves(conn, old_size, size))
+    root_hash = await _checked_root(conn, 0, size, old_size, await _row_leaves(conn, old_size, size))
 
     note = {"size": size, "root": root_hash.hex(), "saved_at": datetime.now(timezone.utc).isoformat()}
     note["signature"] = private_key.sign(CHECKPOINT_TAG + _canonical(note)).hex()

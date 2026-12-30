@@ -81,13 +81,13 @@ def _require_admin(role, active):
 
 
 # Signs a new mandate, or the next version of one, and retires the old version.
-def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys, mandate_group_id=None, key_version=1):
+async def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys, mandate_group_id=None, key_version=1):
     terms = validate_terms(terms)
     agent_id, created_by = str(uuid.UUID(str(agent_id))), str(uuid.UUID(str(created_by)))
     group_id = str(uuid.UUID(str(mandate_group_id or uuid.uuid4())))
 
-    with conn.transaction():
-        user = conn.execute("SELECT role, status = 'ACTIVE' AS active FROM users WHERE id = %s", (created_by,)).fetchone()
+    async with conn.transaction():
+        user = await (await conn.execute("SELECT role, status = 'ACTIVE' AS active FROM users WHERE id = %s", (created_by,))).fetchone()
         if user is None:
             raise ValueError("signer not found")
         _require_admin(user["role"], user["active"])
@@ -95,11 +95,11 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
         version = 1
         if mandate_group_id is not None:
             # one replacement at a time per mandate
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (group_id,))
-            latest = conn.execute(
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (group_id,))
+            latest = await (await conn.execute(
                 "SELECT version, agent_id, status FROM mandates WHERE mandate_group_id = %s ORDER BY version DESC LIMIT 1",
                 (group_id,),
-            ).fetchone()
+            )).fetchone()
             if latest is None:
                 raise ValueError("mandate group not found")
             if str(latest["agent_id"]) != agent_id:
@@ -128,24 +128,24 @@ def create_mandate(conn, agent_id, created_by, private_key, terms, trusted_keys,
         except InvalidSignature:
             raise ValueError("private key does not match the trusted public key")
 
-        conn.execute(
+        await conn.execute(
             "UPDATE mandates SET status = 'RETIRED' WHERE mandate_group_id = %s AND status = 'ACTIVE'", (group_id,)
         )
-        return conn.execute(
+        return (await (await conn.execute(
             "INSERT INTO mandates (mandate_group_id, version, agent_id, body, signature, key_version, created_by) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (group_id, version, agent_id, body, signature, key_version, created_by),
-        ).fetchone()["id"]
+        )).fetchone())["id"]
 
 
 # Returns the signed rules only if the mandate is genuine, current and in date.
-def verify_mandate(conn, mandate_id, trusted_keys):
-    row = conn.execute(
+async def verify_mandate(conn, mandate_id, trusted_keys):
+    row = await (await conn.execute(
         "SELECT m.mandate_group_id, m.version, m.agent_id, m.created_by, m.key_version, m.body, m.signature, "
         "m.status, u.role, u.status = 'ACTIVE' AS active, clock_timestamp() AS now "  # database time, not this server's
         "FROM mandates m JOIN users u ON u.id = m.created_by WHERE m.id = %s",
         (mandate_id,),
-    ).fetchone()
+    )).fetchone()
     if row is None:
         raise ValueError("mandate not found")
     body, created_by, key_version = row["body"], row["created_by"], row["key_version"]
@@ -183,15 +183,15 @@ def verify_mandate(conn, mandate_id, trusted_keys):
 
 
 # Cancels an active mandate for good.
-def revoke_mandate(conn, mandate_id):
-    with conn.transaction():
-        found = conn.execute("SELECT mandate_group_id FROM mandates WHERE id = %s", (mandate_id,)).fetchone()
+async def revoke_mandate(conn, mandate_id):
+    async with conn.transaction():
+        found = await (await conn.execute("SELECT mandate_group_id FROM mandates WHERE id = %s", (mandate_id,))).fetchone()
         if found is None:
             raise ValueError("no active mandate with that id")
         # waits for a replacement or a payment in progress, so neither can slip past the revoke
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(found["mandate_group_id"]),))
-        row = conn.execute(
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(found["mandate_group_id"]),))
+        row = await (await conn.execute(
             "UPDATE mandates SET status = 'REVOKED' WHERE id = %s AND status = 'ACTIVE' RETURNING id", (mandate_id,)
-        ).fetchone()
+        )).fetchone()
         if row is None:
             raise ValueError("no active mandate with that id")
