@@ -7,11 +7,11 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# project -> (migrations folder, folder whose .env holds the owner login, its variable, schema)
+# project -> (migrations folder, vault file that holds the owner login, its variable, schema)
 PROJECTS = {
-    "bank":  ("bank",         "bank",  "DATABASE_URL",       "public"),
-    "leash": ("leash",        "leash", "LEASH_DATABASE_URL", "public"),
-    "agent": ("agent_server", "leash", "LEASH_DATABASE_URL", "agent"),  # same database, own schema
+    "bank":  ("bank",         "bank.env",  "BANK_DATABASE_URL",  "public"),
+    "leash": ("leash",        "leash.env", "LEASH_DATABASE_URL", "public"),
+    "agent": ("agent_server", "leash.env", "LEASH_DATABASE_URL", "agent"),  # same database, own schema
 }
 
 
@@ -19,9 +19,9 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in PROJECTS:
         sys.exit(f"usage: migrate.py {{{'|'.join(PROJECTS)}}}")
 
-    folder, env_folder, var, schema = PROJECTS[sys.argv[1]]
+    folder, env_file, var, schema = PROJECTS[sys.argv[1]]
     migrations = ROOT / folder / "migrations"
-    url = dotenv_values(ROOT / env_folder / ".env")[var]
+    url = dotenv_values(ROOT / "vault" / env_file)[var]
 
     with psycopg.connect(url, autocommit=True) as conn:
         print(f"target database: {conn.info.dbname}, schema: {schema}")

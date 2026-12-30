@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from db import CONNECTION_KWARGS
 
 ROOT = Path(__file__).parent.parent
-load_dotenv(ROOT / ".env")
+load_dotenv(ROOT.parent / "vault" / "leash.env")
 
 DB = os.environ["LEASH_TEST_DB"]
 MIGRATIONS = ROOT / "migrations"

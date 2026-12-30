@@ -15,7 +15,7 @@ sys.path[:0] = [str(LEASH), str(LEASH / "tests")]  # `app.*` and `helpers`
 
 from db import CONNECTION_KWARGS
 
-URL = dotenv_values(LEASH / ".env")["LEASH_TEST_DB"]
+URL = dotenv_values(LEASH.parent / "vault" / "leash.env")["LEASH_TEST_DB"]
 NAME = urlsplit(URL).path.lstrip("/")
 assert urlsplit(URL).hostname in ("127.0.0.1", "localhost"), "breaker tests run on the local server only"
 assert NAME.endswith("_test"), "refusing to wipe a non-test database"

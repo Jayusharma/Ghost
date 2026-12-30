@@ -1,7 +1,7 @@
-# Gives the agent_app database login a password and writes it into agent_server/.env.
+# Gives the agent_app database login a password and writes it into vault/agent.env.
 #   python scripts/set_agent_password.py          random password
 #   python scripts/set_agent_password.py --ask    type your own (hidden)
-# Uses the owner login from leash/.env. The password is never printed.
+# Uses the owner login from vault/leash.env. The password is never printed.
 import getpass
 import re
 import secrets
@@ -14,7 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV = ROOT / "agent_server" / ".env"
+ENV = ROOT / "vault" / "agent.env"
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9]{8,}", password):
         sys.exit("use at least 8 letters and digits only, so it fits in a connection URL")
 
-    owner = dotenv_values(ROOT / "leash" / ".env")["LEASH_DATABASE_URL"]
+    owner = dotenv_values(ROOT / "vault" / "leash.env")["LEASH_DATABASE_URL"]
     with psycopg.connect(owner, autocommit=True, connect_timeout=5) as conn:
         conn.execute(sql.SQL("ALTER ROLE agent_app LOGIN PASSWORD {}").format(sql.Literal(password)))
 
@@ -30,8 +30,10 @@ def main():
     url = (f"postgresql://agent_app:{password}@{where.get('host', '127.0.0.1')}"
            f":{where.get('port', 5432)}/{where['dbname']}")
 
-    text = (ENV if ENV.exists() else ENV.with_name(".env.example")).read_text(encoding="utf-8")
-    ENV.write_text(re.sub(r"(?m)^AGENT_DATABASE_URL=.*$", f"AGENT_DATABASE_URL={url}", text), encoding="utf-8")
+    # keep the other secrets in the file, replace only this line
+    text = ENV.read_text(encoding="utf-8") if ENV.exists() else ""
+    lines = [line for line in text.splitlines() if not line.startswith("AGENT_DATABASE_URL=")]
+    ENV.write_text("\n".join([f"AGENT_DATABASE_URL={url}", *lines]) + "\n", encoding="utf-8")
 
     with psycopg.connect(url, connect_timeout=5) as conn:  # prove the new login works
         conn.execute("SELECT 1 FROM agent.pre_logins LIMIT 1")

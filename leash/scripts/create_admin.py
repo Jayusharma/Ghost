@@ -13,22 +13,24 @@ from app.user.service import create_admin
 from app.utils.crypto import load_private_key
 from db import CONNECTION_KWARGS
 
-TRUSTED_KEYS = LEASH / "keys.json"
+TRUSTED_KEYS = LEASH.parent / "config" / "admin_keys.json"
+VAULT = LEASH.parent / "vault"
 
 
 # Creates an admin: user row, private key file, and public key in the trusted list.
 async def main():
-    if len(sys.argv) != 4:
-        sys.exit("usage: python scripts/create_admin.py <name> <username> <private-key-file.key>")
-    name, username, key_file = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    if len(sys.argv) != 3:
+        sys.exit("usage: python scripts/create_admin.py <name> <username>")
+    name, username = sys.argv[1], sys.argv[2]
+    if not username.replace("-", "").replace("_", "").isalnum():
+        sys.exit("STOP: the username names a file, so use letters, digits, - and _ only")
+    key_file = VAULT / f"{username}.key"  # private keys go to the vault
 
-    if key_file.suffix != ".key":
-        sys.exit("STOP: the private key file must end in .key, so git ignores it")
     if key_file.exists():
         sys.exit(f"STOP: {key_file} already exists, refusing to overwrite")
     load_trusted_keys(TRUSTED_KEYS)  # fail before creating anything if the list is broken
 
-    url = dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"]
+    url = dotenv_values(LEASH.parent / "vault" / "leash.env")["LEASH_DATABASE_URL"]
     async with await psycopg.AsyncConnection.connect(url, **CONNECTION_KWARGS) as conn:
         async with conn.transaction():
             user_id, private_bytes = await create_admin(conn, name, username)

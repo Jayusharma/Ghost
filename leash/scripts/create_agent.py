@@ -17,7 +17,7 @@ async def main():
         sys.exit("usage: python scripts/create_agent.py <name> <READER|PLANNER|PAYER>")
     name, role = sys.argv[1], sys.argv[2]
 
-    url = dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"]
+    url = dotenv_values(LEASH.parent / "vault" / "leash.env")["LEASH_DATABASE_URL"]
     async with await psycopg.AsyncConnection.connect(url, **CONNECTION_KWARGS) as conn:
         agent_id, token = await create_agent(conn, name, role)
 

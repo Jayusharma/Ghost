@@ -1,10 +1,11 @@
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent / "vault" / "leash.env")  # secrets
 
 # Every connection uses these: the services read rows by column name.
 CONNECTION_KWARGS = {"autocommit": True, "row_factory": dict_row}  # a transaction exists only inside conn.transaction()

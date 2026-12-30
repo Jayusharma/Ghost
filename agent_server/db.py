@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-load_dotenv(Path(__file__).parent / ".env")
+load_dotenv(Path(__file__).parent.parent / "vault" / "agent.env")  # secrets
 
 # autocommit: each statement saves itself unless wrapped in conn.transaction().
 # search_path: "pre_logins" means agent.pre_logins.

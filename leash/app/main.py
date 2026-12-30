@@ -6,8 +6,10 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 
 from app.auth.dependencies import authenticate
+from app.auth.login.router import router as login_router
 from app.auth.register.router import router as register_router
 from app.gate.router import router
+from app.auth.token.router import router as token_router
 from db import pool
 
 
@@ -23,3 +25,5 @@ app = FastAPI(title="Leash", lifespan=lifespan)
 app.include_router(router, dependencies=[Depends(authenticate)])
 # for people, not agents, so no agent token. Still open: see the note on the route.
 app.include_router(register_router)
+app.include_router(login_router)
+app.include_router(token_router)  # server to server: it checks the app's signature itself

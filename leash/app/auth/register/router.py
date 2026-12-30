@@ -7,23 +7,13 @@ from psycopg.errors import UniqueViolation
 from webauthn import options_to_json
 from webauthn.helpers.exceptions import WebAuthnException
 
+from app.auth.page_headers import PAGE_HEADERS
 from app.auth.register.schemas import InviteReply, InviteRequest, RegisterOptions, RegisterVerify
 from app.auth.register.service import PUBLIC_URL, create_invite, register_options, verify_registration
 from db import get_conn
 
 router = APIRouter()
 PAGES = Path(__file__).parent / "pages"
-
-# What the browser may do on our page: load and call Leash itself, and nothing else.
-PAGE_HEADERS = {
-    "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"  # frame-ancestors: no hidden iframe
-    ),
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "no-store",
-}
 
 
 # The same three files for everyone: no token, no database. A GET changes nothing.

@@ -1,11 +1,12 @@
 """Creates one mandate in the throwaway `leash_test` database so you can inspect it.
 
 Run from leash/:  ..\\.venv\\Scripts\\python.exe scripts\\demo_mandate.py          (leash_test, wiped first)
-                  ..\\.venv\\Scripts\\python.exe scripts\\demo_mandate.py --main   (leash, keys.json, rows are only added)
+                  ..\\.venv\\Scripts\\python.exe scripts\\demo_mandate.py --main   (leash, config/admin_keys.json, rows are only added)
 """
 import asyncio
 import json
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -22,14 +23,15 @@ from app.user.service import create_admin
 from app.utils.crypto import load_private_key, load_private_key_file
 from db import CONNECTION_KWARGS
 
-DEMO_KEYS = LEASH / "demo_keys.json"  # made-up keys for test runs
-REAL_KEYS = LEASH / "keys.json"  # your trusted admins, used by --main
-MAIN_KEY_FILE = LEASH / "main_admin.key"  # private key for --main; git ignores *.key
+VAULT = LEASH.parent / "vault"
+DEMO_KEYS = Path(tempfile.gettempdir()) / "leash_the demo key file"  # made-up keys for test runs
+REAL_KEYS = LEASH.parent / "config" / "admin_config/admin_keys.json"  # your trusted admins, used by --main
+MAIN_KEY_FILE = VAULT / "main_admin.key"  # private key for --main
 
 
-# Wipes the test database and demo_keys.json together, then applies all migrations.
+# Wipes the test database and the demo key file together, then applies all migrations.
 async def fresh_test_db():
-    conn = await psycopg.AsyncConnection.connect(dotenv_values(LEASH / ".env")["LEASH_TEST_DB"], **CONNECTION_KWARGS)
+    conn = await psycopg.AsyncConnection.connect(dotenv_values(VAULT / "leash.env")["LEASH_TEST_DB"], **CONNECTION_KWARGS)
     assert conn.info.dbname.endswith("_test"), "refusing to wipe a non-test database"
     await conn.execute("DROP SCHEMA public CASCADE")
     await conn.execute("CREATE SCHEMA public")
@@ -41,10 +43,10 @@ async def fresh_test_db():
 
 # Connects to the real database; never wipes it.
 async def main_db():
-    return await psycopg.AsyncConnection.connect(dotenv_values(LEASH / ".env")["LEASH_DATABASE_URL"], **CONNECTION_KWARGS)
+    return await psycopg.AsyncConnection.connect(dotenv_values(VAULT / "leash.env")["LEASH_DATABASE_URL"], **CONNECTION_KWARGS)
 
 
-# Test run: a made-up admin, written to demo_keys.json.
+# Test run: a made-up admin, written to the demo key file.
 async def demo_signer(conn, tag):
     private_key = Ed25519PrivateKey.generate()  # stays in memory, never saved
     public_bytes = private_key.public_key().public_bytes_raw()
@@ -106,7 +108,7 @@ async def main():
     tag = uuid.uuid4().hex[:6]  # keeps names unique when rows pile up
     print(f"database: {conn.info.dbname}")
 
-    print(f"\n1. Signer: {'your admin in keys.json' if use_main else 'a made-up admin in demo_keys.json'}")
+    print(f"\n1. Signer: {'your admin in config/admin_keys.json' if use_main else 'a made-up admin in the demo key file'}")
     user_id, private_key, trusted, key_version = await (main_signer if use_main else demo_signer)(conn, tag)
 
     print("2. The admin signs a mandate for ap-bot")

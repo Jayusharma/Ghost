@@ -8,7 +8,7 @@ import pytest
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).parent.parent
-OWNER_URL = dotenv_values(ROOT.parent / "leash" / ".env")["LEASH_TEST_DB"]  # only the owner can rebuild the schema
+OWNER_URL = dotenv_values(ROOT.parent / "vault" / "leash.env")["LEASH_TEST_DB"]  # only the owner can rebuild the schema
 
 # fixed test settings, set before the app is imported
 os.environ.update(AGENT_DATABASE_URL=OWNER_URL, APP_ID="agent-app",

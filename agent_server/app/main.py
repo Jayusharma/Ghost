@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.auth.router import router as auth_router
+from app.auth.router import callback_router, router as auth_router
 from db import pool
 
 
@@ -19,3 +19,4 @@ async def lifespan(app):
 
 app = FastAPI(title="Agent app server", lifespan=lifespan)
 app.include_router(auth_router)
+app.include_router(callback_router)

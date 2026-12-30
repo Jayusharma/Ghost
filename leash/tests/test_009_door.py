@@ -32,7 +32,7 @@ async def test_no_route_can_be_reached_without_a_token(client):
     routes = [(method, path) for path, methods in app.openapi()["paths"].items() for method in methods]
 
     # open on purpose: admins cannot log in yet, and a new person has nothing to log in with
-    routes = [r for r in routes if r not in {("post", "/invites"), ("post", "/register/options"), ("post", "/register/verify")}]
+    routes = [r for r in routes if r not in {("post", "/invites"), ("post", "/register/options"), ("post", "/register/verify"), ("post", "/authorize/verify"), ("post", "/token")}]
     assert routes  # an empty list would make this test pass for nothing
     for method, path in routes:
         assert (await client.request(method, path)).status_code == 401, f"{method} {path} is open"
