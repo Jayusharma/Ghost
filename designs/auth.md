@@ -4,7 +4,9 @@ Hand this file to Claude Code. It describes the authentication and session layer
 
 The matching diagram is the whiteboard "Leash session design" (numbered requests 1 to 9). The numbers in this file are the same numbers.
 
-> **Changed in this version:** PKCE (V/H) removed, the session public key is stored in full (no hash/thumbprint), the separate CSRF token is dropped. Added: passkey row stamp, rate limiting, auth audit log, and a CORS lock on the server-to-server endpoints. See section 13 for why.
+> **Changed (app token):** the agent app now proves requests 5 and 7 with a JWT signed by its own key (section 5b), not a hand-built canonical string and `X-Signature`. See sections 5b, 6, 13 and 15.
+>
+> **Changed earlier:** PKCE (V/H) removed, the session public key is stored in full (no hash/thumbprint), the separate CSRF token is dropped. Added: passkey row stamp, rate limiting, auth audit log, and a CORS lock on the server-to-server endpoints. See section 13 for why.
 
 ---
 
@@ -71,7 +73,7 @@ Locally a "vault" can be environment variables loaded from a file outside the re
 - `pending_logins`: id, app_id, state, session_public_key, return_url, passkey_challenge, user_id (after touch), expires_at (5 min)
 - `tickets`: hash(code), pending_login_id, user_id, app_id, expires_at (60 s), used_at
 - `sessions`: sid, user_id, app_id, session_public_key, created_at, expires_at, last_seen_at, revoked_at
-- `nonces`: app_id, nonce, expires_at (2 min). Unique on `(app_id, nonce)`
+- `nonces`: app_id, nonce (the app token's `jti`), expires_at (2 min). Unique on `(app_id, nonce)`
 - `proof_jtis`: jti, expires_at (2 min). Unique on `jti` (browser proof replay)
 - `idempotency`: app_id, key, request_hash, result, created_at
 - `approvals`: id, payment_id, payment_hash, challenge, status, expires_at (10 min)
@@ -108,20 +110,20 @@ Example values: user Priya, state `s485`, code `T123`.
 - The agent app finds the drawer by P9 and checks that state equals `s485` (constant-time compare). Reject early if not. This is what stops login CSRF.
 - It then calls step 5. Only after 5 succeeds does it respond: set the JWT cookie (`HttpOnly; Secure; SameSite=Lax`), delete the drawer, clear P9.
 
-**5. Agent app server → Leash: `POST /token` with `{code}`, signed with the app key (section 6)**
-- Leash checks the app signature, then that the ticket exists, is unused, unexpired, and **belongs to this app** (app_id match).
+**5. Agent app server → Leash: `POST /token` with `{code}` and an app token (section 5b)**
+- Leash runs checks 1 to 4 of section 6, then that the ticket exists, is unused, unexpired, and **belongs to this app** (app_id match).
 - **Burn the ticket even when a check fails.**
 - Leash creates a `sessions` row with the session public key and signs the JWT (section 5a).
 - The agent app verifies the returned JWT before trusting it.
 
-There is no V/H / PKCE step. The app signature plus the app-bound, single-use ticket already make a stolen ticket useless. `[INTERVIEW] OAuth authorization code flow; why a confidential client with a signed token swap doesn't need PKCE`
+There is no V/H / PKCE step. The app token plus the app-bound, single-use ticket already make a stolen ticket useless. `[INTERVIEW] OAuth authorization code flow; why a confidential client with a signed token swap doesn't need PKCE`
 
 ---
 
 ## 5a. The JWT
 
-- Header: `{"alg": "EdDSA", "kid": "<leash key id>", "typ": "JWT"}`
-- Payload: `iss` (Leash), `aud` (agent app id), `sub` (user id), `sid` (session id), `cnf: {"jwk": <session public key>}`, `iat`, `exp` (iat + 15 min), `jti`
+- Header: `{"alg": "EdDSA", "kid": "<leash key id>", "typ": "JWT"}`. This is the **login token**.
+- Payload: `iss` (Leash), `aud` (agent app id), `sub` (user id), `sid` (session id), `cnf: {"jwk": <session public key>}`, `iat`, `exp` (iat + 24 h), `jti`
 - **No role in the token.** Leash reads the role from its own `users` table on every money call.
 - `cnf.jwk` carries the **full** session public key, not a hash. (A thumbprint would also work and is the standard `cnf.jkt`; we store the full key for clarity, and it costs nothing because the key is public.)
 
@@ -130,7 +132,38 @@ Verification, the same on both sides:
 - Check `iss`, `aud`, and `exp` with 30 s of skew. Check that `kid` is known.
 - Leash also checks that the session row exists, isn't revoked or expired, and that the user is ACTIVE.
 
-No refresh tokens yet. When the JWT expires, Priya touches her passkey again.
+No refresh tokens yet, so the login token lives 24 hours. When it expires, Priya touches her passkey again.
+
+---
+
+## 5b. The app token
+
+How the agent app proves its calls to Leash (requests 5 and 7). A JWT signed with the agent app's Ed25519 key, sent in the header `X-App-Token`.
+
+- Header: `{"alg": "EdDSA", "kid": "<app key version>", "typ": "leash-req+jwt"}`
+- Claims, always:
+  - `iss` (app id), `aud` (Leash)
+  - `env` (`prod` / `test`)
+  - `htm` (method), `path`, `query`
+  - `iat`, `exp` (iat + 60 s)
+  - `jti` (nonce, new for every request)
+  - `body` (the request JSON)
+- Request 7 also:
+  - `idem` (idempotency key)
+  - `ath` = SHA256(login token)
+  - `ph` = SHA256(browser proof)
+  - `browser_body` = the exact bytes the browser sent
+- All hashes and bytes are base64url.
+
+The HTTP body is a readable copy only. **After verifying, read request data only from the app token.**
+
+**One shared verify function** checks every JWT: `verify_jwt(token, key, typ, aud, max_age)`.
+- The algorithm is fixed in code.
+- `typ` must match, so a login token cannot be used as an app token, or the other way round.
+- 30 s of clock skew.
+- To pick the public key from config, `iss` and `kid` are read **before** verifying. They are used for nothing else.
+
+`[INTERVIEW] token type confusion; explicit typing (RFC 8725)`
 
 ---
 
@@ -145,40 +178,22 @@ No refresh tokens yet. When the JWT expires, Priya touches her passkey again.
 **7. Agent app server → Leash: `POST /tools/pay`**
 
 Headers:
-- `X-App-Id`, `X-Key-Version`, `X-Env` (`prod` / `test`), `X-Timestamp`, `X-Nonce`, `Idempotency-Key`
-- `Authorization: Bearer <JWT>`
-- `X-Session-Proof: <browser proof from step 6, passed along unchanged>`
-- `X-Signature: <app signature>`
+- `Authorization: Bearer <login token>`
+- `X-Browser-Proof: <browser proof from step 6, passed along unchanged>`
+- `X-App-Token: <app token>` (section 5b)
 
-Canonical string signed by the app (Ed25519). One value per line, in this order:
-
-```
-METHOD
-PATH
-QUERY (sorted, raw)
-APP_ID
-ENV
-KEY_VERSION
-TIMESTAMP
-NONCE
-IDEMPOTENCY_KEY
-base64url(SHA256(raw body bytes))
-base64url(SHA256(JWT))
-base64url(SHA256(session proof))
-```
-
-Hash the raw bytes. Never re-serialize JSON before hashing.
-
-Leash checks in this order, cheapest first, failing closed:
-1. Body size limit and known, active app. **CORS lock: reject any browser-origin request outright** (this endpoint is server-to-server).
-2. Timestamp within ±60 s, and env matches this server
-3. App signature, using the app public key **from config** for that key version
-4. Nonce unused (insert into `nonces`, unique constraint)
-5. JWT (section 5a)
-6. Session proof: signature, proof `jwk` equals `cnf.jwk`, `htu` is a registered agent app URL, `ath` and `bh` match, `jti` unused
+Leash checks in this order. Any failure = reject:
+1. Size limit, known and active app. **CORS lock: reject any browser-origin request outright** (this endpoint is server-to-server)
+2. App token signature (public key **from config**), `typ`, `aud`, `iss`
+3. `exp` / `iat`; `env`; `htm` / `path` / `query` match the real request; the parsed HTTP body equals the `body` claim
+4. App token `jti` unused (insert into `nonces`, unique constraint)
+5. Login token valid (section 5a), and its hash equals `ath`
+6. Browser proof: its hash equals `ph`; signed by the key in the login token; `htm` / `htu`; `ath`; `bh` matches `browser_body`; `jti` unused
 7. Session row live, user ACTIVE, role read from the table
-8. Idempotency: same key with the same request hash returns the stored result; same key with a **different** request is refused (409). Leash derives the bank idempotency key itself.
+8. Idempotency: same key with the same request hash returns the stored result; same key with a **different** request is refused (409). Leash derives the bank idempotency key itself
 9. **The gate**, against the signed mandate
+
+Request 5 (`POST /token`) runs checks 1 to 4, then the ticket checks.
 
 Write an `audit_log` row for the outcome. Small payments that pass go to step 9. Risky ones become `pending` and return an approval link.
 
@@ -255,13 +270,13 @@ HMAC, not a key pair, because only Leash makes and checks it. One secret, one jo
 ## 12. Build order (each step: test first, then function, then wait)
 
 1. **JWT issue and verify** with `cnf.jwk`.
-   Tests: `test_token_valid`, `test_token_alg_none_rejected`, `test_token_alg_switch_rejected`, `test_token_wrong_audience_rejected`, `test_token_expired_rejected`, `test_token_edited_payload_rejected`, `test_token_unknown_kid_rejected`
+   Tests: `test_token_valid`, `test_token_alg_none_rejected`, `test_token_alg_switch_rejected`, `test_token_wrong_audience_rejected`, `test_token_expired_rejected`, `test_token_edited_payload_rejected`, `test_token_unknown_kid_rejected`, `test_login_token_sent_as_app_token_rejected`
 2. **Ticket issue and redeem**, app-bound.
    Tests: `test_ticket_single_use`, `test_ticket_expired_rejected`, `test_ticket_wrong_app_rejected`, `test_failed_redeem_burns_ticket`
 3. **Sessions** create, check and revoke.
    Tests: `test_revoked_session_rejected`, `test_disabled_user_rejected`, `test_role_read_from_table_not_token`
-4. **App request signing**: canonical string, sign, verify, nonces, idempotency.
-   Tests: `test_replay_rejected`, `test_body_tamper_rejected`, `test_old_timestamp_rejected`, `test_test_key_rejected_in_prod`, `test_same_key_different_amount_refused`
+4. **App token**: build, verify, nonces, idempotency.
+   Tests: `test_replay_rejected`, `test_edited_token_rejected`, `test_body_mismatch_rejected`, `test_wrong_path_rejected`, `test_expired_app_token_rejected`, `test_login_token_sent_as_app_token_rejected`, `test_swapped_browser_proof_rejected`, `test_test_key_rejected_in_prod`, `test_same_key_different_amount_refused`
 5. **Session proof verify**, server side first, using keys generated in Python for tests.
    Tests: `test_proof_wrong_key_rejected` (proof jwk ≠ cnf.jwk), `test_proof_replay_rejected`, `test_proof_wrong_url_rejected`, `test_copied_cookie_without_key_rejected`
 6. **Passkey row stamp**: make and check.
@@ -285,9 +300,19 @@ HMAC, not a key pair, because only Leash makes and checks it. One secret, one jo
 - **Separate CSRF token dropped.** The session proof can only be made by the real browser on `agent.com`'s origin; a cross-site attacker can't reach the key. With `SameSite` and an Origin check, that already covers CSRF.
 - **Stamp, rate limiting, audit log, CORS lock added** — see sections 7, 11, and step 1 of section 6's checks.
 
+- **Canonical string replaced by the app token.** The 12-line string had to be built identically by two programs, and one wrong line or byte broke it. A JWT is a standard format that a library builds and checks, and the same verify function serves both tokens. `[INTERVIEW] signed JWT client authentication vs HTTP message signing`
+
 ## 14. Backlog (not now)
 
 Refresh tokens (opaque, hashed, rotated, reuse detection, idle timeout 30 min, cap 8 h), isolated payer service, mutual TLS, purchase-order matching.
+
+---
+
+## 15. Open questions (not decided; ask before building)
+
+1. Can one browser proof cover more than one payment? As written, check 6 (`jti` unused) says no. Confirm before building request 7.
+2. A retry that reuses the same browser proof fails at check 6, so it never reaches the stored idempotency result at check 8.
+3. Check 6 ties the proof to `browser_body`, but Leash acts on `body`. Nothing says the two must agree, so a hacked agent app could change the amount; only the mandate limits it.
 
 ---
 
